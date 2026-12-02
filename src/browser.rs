@@ -1,5 +1,5 @@
 use crate::{
-    data::{self, Api, Provider},
+    data::{self, Provider},
     start_workers, Args, Update,
 };
 use serde_json::{json, Value};
@@ -36,17 +36,6 @@ fn request(stream: &TcpStream) -> io::Result<(String, String)> {
         words.next().unwrap_or("").into(),
     ))
 }
-fn retain_api(apis: &mut Vec<Api>, values: Vec<Api>) {
-    for (index, value) in values.into_iter().enumerate() {
-        if apis.len() <= index {
-            apis.push(value);
-        } else if value.data.is_null() {
-            apis[index].error = value.error;
-        } else {
-            apis[index] = value;
-        }
-    }
-}
 pub fn serve(args: &Args) -> io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     listener.set_nonblocking(true)?;
@@ -65,7 +54,7 @@ pub fn serve(args: &Args) -> io::Result<()> {
             match update {
                 Update::Ai(value) => providers = value,
                 Update::Gpu(value) => gpu = value,
-                Update::Api(values) => retain_api(&mut apis, values),
+                Update::Api(values) => data::retain_api(&mut apis, values),
             }
         }
         match listener.accept() {

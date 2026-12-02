@@ -37,7 +37,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 | `m` | Toggle used / remaining quota |
 | `t` | Switch token window between 5h, 24h, and 7d |
 | `d` | Show the VS Code sidebar |
-| `j/k`, arrows | Scroll the terminal dashboard |
+| Mouse wheel, arrows | Scroll the terminal dashboard |
 | `q` | Quit the terminal dashboard |
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default. Usage APIs refresh about every 60 seconds.

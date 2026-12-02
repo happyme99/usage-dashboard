@@ -424,6 +424,17 @@ pub struct Api {
     pub at: f64,
     pub error: String,
 }
+pub fn retain_api(apis: &mut Vec<Api>, values: Vec<Api>) {
+    for (index, value) in values.into_iter().enumerate() {
+        if apis.len() <= index {
+            apis.push(value);
+        } else if value.data.is_null() {
+            apis[index].error = value.error;
+        } else {
+            apis[index] = value;
+        }
+    }
+}
 pub fn fetch_apis(root: &Path) -> Vec<Api> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(6))
@@ -559,6 +570,39 @@ pub fn apply_apis(providers: &mut [Provider], apis: &[Api]) {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn api_errors_keep_last_success_until_recovery() {
+        let mut apis = vec![];
+        retain_api(
+            &mut apis,
+            vec![Api {
+                data: json!({"used": 10}),
+                at: 1.0,
+                ..Api::default()
+            }],
+        );
+        retain_api(
+            &mut apis,
+            vec![Api {
+                error: "unreachable".into(),
+                ..Api::default()
+            }],
+        );
+        assert_eq!(apis[0].data, json!({"used": 10}));
+        assert_eq!(apis[0].at, 1.0);
+        assert_eq!(apis[0].error, "unreachable");
+        retain_api(
+            &mut apis,
+            vec![Api {
+                data: json!({"used": 20}),
+                at: 2.0,
+                ..Api::default()
+            }],
+        );
+        assert_eq!(apis[0].data, json!({"used": 20}));
+        assert_eq!(apis[0].at, 2.0);
+        assert!(apis[0].error.is_empty());
+    }
     #[test]
     fn incremental_logs_handle_duplicates_partial_lines_and_truncation() {
         let path = std::env::temp_dir().join(format!("usage-log-test-{}", std::process::id()));

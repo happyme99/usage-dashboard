@@ -130,6 +130,8 @@ let remaining = false;
 let windowIndex = 0;
 let initialized = false;
 let floating = null;
+let providersKey;
+let gpuKey;
 function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -173,6 +175,12 @@ function resetText(value) {
   return parts.month + "/" + parts.day + " (" + parts.weekday + ") " + parts.hour + ":" + parts.minute + " KST · " + countdown;
 }
 function renderProviders() {
+  const key = JSON.stringify([snapshot.providers, snapshot.offline, remaining, windowIndex]);
+  if (key === providersKey) {
+    for (const reset of providersNode.querySelectorAll(".reset")) reset.textContent = resetText(Number(reset.dataset.at));
+    return;
+  }
+  providersKey = key;
   providersNode.replaceChildren();
   for (const provider of snapshot.providers) {
     const card = element("article", "card provider");
@@ -189,7 +197,9 @@ function renderProviders() {
       const number = element("strong", "", value === null ? "—" : value.toFixed(1) + "%");
       if (color) number.style.color = color;
       label.append(element("span", "", quota.label), number);
-      block.append(label, meter(value, color), element("div", "reset", resetText(quota.resets_at)));
+      const reset = element("div", "reset", resetText(quota.resets_at));
+      if (percent(quota.resets_at) !== null) reset.dataset.at = String(quota.resets_at);
+      block.append(label, meter(value, color), reset);
       card.append(block);
     }
     const windowName = ["5h", "24h", "7d"][windowIndex];
@@ -208,8 +218,11 @@ function metric(value, label, memory) {
   return node;
 }
 function renderGpu() {
-  rowsNode.replaceChildren();
   const gpus = snapshot.gpu && snapshot.gpu.gpus;
+  const key = JSON.stringify([gpus, Boolean(snapshot.gpu), snapshot.gpu_error]);
+  if (key === gpuKey) return;
+  gpuKey = key;
+  rowsNode.replaceChildren();
   const available = Array.isArray(gpus) && gpus.length > 0;
   emptyNode.hidden = available;
   emptyNode.textContent = snapshot.gpu_error || (snapshot.gpu ? "No NVIDIA GPUs found" : "Reading GPUs…");

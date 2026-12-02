@@ -5,7 +5,10 @@ mod ui;
 mod vscode;
 
 use clap::Parser;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    MouseEventKind,
+};
 use data::{Api, Collector, Provider};
 use ratatui::{
     backend::CrosstermBackend,
@@ -121,8 +124,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let mut terminal = ratatui::init();
-    let result = interactive(&mut terminal, &mut args);
+    let result = crossterm::execute!(io::stdout(), EnableMouseCapture)
+        .and_then(|()| interactive(&mut terminal, &mut args));
+    let mouse_restore = crossterm::execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
+    mouse_restore?;
     if result? {
         vscode::launch(&args)?;
     }
@@ -250,17 +256,7 @@ fn interactive(
             match update {
                 Update::Ai(value) => providers = value,
                 Update::Gpu(value) => gpu = value,
-                Update::Api(values) => {
-                    for (i, value) in values.into_iter().enumerate() {
-                        if apis.len() <= i {
-                            apis.push(value);
-                        } else if value.data.is_null() {
-                            apis[i].error = value.error;
-                        } else {
-                            apis[i] = value;
-                        }
-                    }
-                }
+                Update::Api(values) => data::retain_api(&mut apis, values),
             }
             dirty = true;
         }
@@ -289,7 +285,7 @@ fn interactive(
                 } else {
                     "q Quit   r Refresh   m Used/Left   t Tokens   d Sidebar"
                 };
-                let footer = format!("{keys}  j/k Scroll");
+                let footer = format!("{keys}  Wheel/↑↓ Scroll");
                 frame.render_widget(
                     Paragraph::new(Line::from(footer)).style(Style::default().fg(Color::Gray)),
                     ratatui::layout::Rect::new(0, area.height.saturating_sub(1), area.width, 1),
@@ -301,7 +297,6 @@ fn interactive(
         if !event::poll(Duration::from_millis(100))? {
             continue;
         }
-        dirty = true;
         match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Char('q') => return Ok(false),
@@ -316,16 +311,22 @@ fn interactive(
                     window = (window + 1) % 3;
                     args.window = ["5h", "24h", "7d"][window].into();
                 }
-                KeyCode::Char('j') | KeyCode::Down => offset = offset.saturating_add(1),
-                KeyCode::Char('k') | KeyCode::Up => offset = offset.saturating_sub(1),
+                KeyCode::Down => offset = offset.saturating_add(1),
+                KeyCode::Up => offset = offset.saturating_sub(1),
                 KeyCode::Char('d') => return Ok(true),
-                _ => {}
+                _ => continue,
+            },
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::ScrollDown => offset = offset.saturating_add(1),
+                MouseEventKind::ScrollUp => offset = offset.saturating_sub(1),
+                _ => continue,
             },
             Event::Resize(_, _) => {
                 terminal.autoresize()?;
                 terminal.clear()?;
             }
-            _ => {}
+            _ => continue,
         }
+        dirty = true;
     }
 }
