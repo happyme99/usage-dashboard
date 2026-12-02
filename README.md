@@ -60,6 +60,23 @@ usage --web            # Optional standalone browser view
 
 NVML runs in a persistent worker with a 6-second timeout. Session logs are read incrementally, including handling partial writes, truncation, and file replacement.
 
+## Standalone Canvas banner
+
+Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free concept keeps a **1104 × 258** aspect ratio and loops through approach, binding, two subtle contact pulses, and release in **8 seconds**. It uses simplified geometry, supports pause and reduced motion, and stops rendering while its tab is hidden.
+
+![Molecular binding banner](docs/molecular-banner-preview.png)
+
+Copy the HTML file to your site, then embed it:
+
+```html
+<div style="width:100%;max-width:1104px;aspect-ratio:1104/258">
+  <iframe src="molecular-banner.html" title="Molecular binding animation"
+    style="display:block;width:100%;height:100%;border:0"></iframe>
+</div>
+```
+
+Run `node --test web/molecular-banner.test.js` for the animation and playback checks.
+
 ## Build
 
 ```sh
