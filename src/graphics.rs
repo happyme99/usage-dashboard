@@ -1,0 +1,267 @@
+use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use ratatui::layout::Rect;
+use std::{
+    collections::VecDeque,
+    io::{self, Write},
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+const WIDTH: u32 = 1104;
+const HEIGHT: u32 = 258;
+struct Frame {
+    until_ms: u64,
+    png: &'static str,
+}
+struct Frames {
+    frames: Vec<Frame>,
+    duration_ms: u64,
+}
+fn frames() -> &'static Frames {
+    static FRAMES: OnceLock<Frames> = OnceLock::new();
+    FRAMES.get_or_init(|| {
+        let mut lines = include_str!("../assets/molecular-atlas.frames").lines();
+        assert_eq!(lines.next(), Some("ATLAS-PNG 1104 258"));
+        let mut duration_ms = 0;
+        let frames = lines
+            .map(|line| {
+                let (delay, png) = line.split_once(' ').expect("bundled frame header");
+                duration_ms += delay.parse::<u64>().expect("bundled frame duration");
+                Frame {
+                    until_ms: duration_ms,
+                    png,
+                }
+            })
+            .collect();
+        Frames {
+            frames,
+            duration_ms,
+        }
+    })
+}
+fn frame_at(elapsed: Duration) -> &'static str {
+    let frames = frames();
+    let position = (elapsed.as_millis() % frames.duration_ms as u128) as u64;
+    frames
+        .frames
+        .iter()
+        .find(|frame| position < frame.until_ms)
+        .expect("frame in loop")
+        .png
+}
+fn alt(event: &Event, ch: char) -> bool {
+    matches!(event,Event::Key(key) if key.code==KeyCode::Char(ch) && key.modifiers.contains(KeyModifiers::ALT))
+}
+fn reply(events: &[Event], id: u32) -> Option<bool> {
+    if !events.first().is_some_and(|event| alt(event, '_'))
+        || !events.last().is_some_and(|event| alt(event, '\\'))
+    {
+        return None;
+    }
+    let body: Option<String> = events[1..events.len() - 1]
+        .iter()
+        .map(|event| match event {
+            Event::Key(key)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL) =>
+            {
+                match key.code {
+                    KeyCode::Char(ch) if ch.is_ascii() => Some(ch),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    let body = body?;
+    let (identity, status) = body.split_once(';')?;
+    (identity == format!("Gi={id}")).then_some(status == "OK")
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub area: Rect,
+    pub skip_rows: u16,
+    pub total_rows: u16,
+}
+pub struct Graphics {
+    ids: [u32; 2],
+    next: usize,
+    visible: bool,
+}
+impl Graphics {
+    pub fn detect() -> io::Result<(Option<Self>, VecDeque<Event>)> {
+        let mut pending = VecDeque::new();
+        let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+        if std::env::var_os("TMUX").is_some()
+            || !(matches!(program.as_str(), "vscode" | "WezTerm" | "ghostty" | "kitty")
+                || std::env::var_os("KITTY_WINDOW_ID").is_some())
+        {
+            return Ok((None, pending));
+        }
+        let id = std::process::id().saturating_mul(2).saturating_add(1);
+        let mut output = io::stdout().lock();
+        write!(output, "\x1b_Ga=q,i={id},f=24,s=1,v=1;AAAA\x1b\\")?;
+        output.flush()?;
+        drop(output);
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut held = Vec::new();
+        while Instant::now() < deadline
+            && event::poll(deadline.saturating_duration_since(Instant::now()))?
+        {
+            let event = event::read()?;
+            if held.is_empty() && !alt(&event, '_') {
+                pending.push_back(event);
+                continue;
+            }
+            let end = alt(&event, '\\');
+            held.push(event);
+            if end {
+                if let Some(supported) = reply(&held, id) {
+                    return Ok((
+                        supported.then_some(Self {
+                            ids: [id, id + 1],
+                            next: 0,
+                            visible: false,
+                        }),
+                        pending,
+                    ));
+                }
+            }
+            if end || held.len() > 256 {
+                pending.extend(held.drain(..));
+            }
+        }
+        // Keep keys and resize events received while probing; never swallow startup input.
+        pending.extend(held);
+        Ok((None, pending))
+    }
+    pub fn draw(&mut self, placement: Placement, elapsed: Duration) -> io::Result<()> {
+        let mut output = io::stdout().lock();
+        write_frame(
+            &mut output,
+            self.ids[self.next],
+            placement,
+            frame_at(elapsed),
+        )?;
+        let old = self.ids[1 - self.next];
+        write!(output, "\x1b_Ga=d,d=I,i={old},q=2;\x1b\\")?;
+        output.flush()?;
+        self.next = 1 - self.next;
+        self.visible = true;
+        Ok(())
+    }
+    pub fn clear(&mut self) -> io::Result<()> {
+        if !self.visible {
+            return Ok(());
+        }
+        let mut output = io::stdout().lock();
+        for id in self.ids {
+            write!(output, "\x1b_Ga=d,d=I,i={id},q=2;\x1b\\")?;
+        }
+        output.flush()?;
+        self.visible = false;
+        Ok(())
+    }
+}
+impl Drop for Graphics {
+    fn drop(&mut self) {
+        let _ = self.clear();
+    }
+}
+fn write_frame(
+    output: &mut impl Write,
+    id: u32,
+    placement: Placement,
+    png: &str,
+) -> io::Result<()> {
+    let Placement {
+        area,
+        skip_rows,
+        total_rows,
+    } = placement;
+    if area.is_empty() || total_rows == 0 || skip_rows >= total_rows {
+        return Ok(());
+    }
+    let source_y = HEIGHT * skip_rows as u32 / total_rows as u32;
+    let source_end =
+        (HEIGHT * (skip_rows as u32 + area.height as u32) / total_rows as u32).min(HEIGHT);
+    let source_h = (source_end - source_y).max(1);
+    write!(output, "\x1b7\x1b[{};{}H", area.y + 1, area.x + 1)?;
+    for (index, chunk) in png.as_bytes().chunks(4096).enumerate() {
+        let more = u8::from((index + 1) * 4096 < png.len());
+        if index == 0 {
+            write!(output,"\x1b_Ga=T,f=100,i={id},p=1,q=2,C=1,c={},r={},x=0,y={source_y},w={WIDTH},h={source_h},m={more};",area.width,area.height)?;
+        } else {
+            write!(output, "\x1b_Gq=2,m={more};")?;
+        }
+        output.write_all(chunk)?;
+        output.write_all(b"\x1b\\")?;
+    }
+    output.write_all(b"\x1b8")
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyEvent;
+    fn response(body: &str) -> Vec<Event> {
+        let mut events = vec![Event::Key(KeyEvent::new(
+            KeyCode::Char('_'),
+            KeyModifiers::ALT,
+        ))];
+        events.extend(
+            body.chars()
+                .map(|ch| Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE))),
+        );
+        events.push(Event::Key(KeyEvent::new(
+            KeyCode::Char('\\'),
+            KeyModifiers::ALT,
+        )));
+        events
+    }
+    #[test]
+    fn only_the_matching_protocol_response_is_consumed() {
+        assert_eq!(reply(&response("Gi=42;OK"), 42), Some(true));
+        assert_eq!(
+            reply(&response("Gi=42;EINVAL:unsupported"), 42),
+            Some(false)
+        );
+        assert_eq!(reply(&response("Gi=41;OK"), 42), None);
+        assert_eq!(reply(&response("user input"), 42), None);
+    }
+    #[test]
+    fn exact_reference_frames_loop_and_chunked_crop_stays_inside_banner() {
+        assert_eq!(frames().frames.len(), 120);
+        assert_eq!(frames().duration_ms, 8000);
+        assert_eq!(frame_at(Duration::ZERO), frame_at(Duration::from_secs(8)));
+        assert_ne!(frame_at(Duration::ZERO), frame_at(Duration::from_secs(4)));
+        for frame in &frames().frames {
+            assert!(frame.png.starts_with("iVBORw0KGgo"));
+            assert_eq!(frame.png.len() % 4, 0);
+            assert!(frame
+                .png
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)));
+        }
+        let placement = Placement {
+            area: Rect::new(0, 30, 122, 8),
+            skip_rows: 3,
+            total_rows: 15,
+        };
+        let mut output = Vec::new();
+        write_frame(&mut output, 42, placement, frame_at(Duration::ZERO)).unwrap();
+        let wire = String::from_utf8(output).unwrap();
+        assert!(wire.starts_with("\x1b7\x1b[31;1H"));
+        assert!(wire.contains("c=122,r=8,x=0,y=51,w=1104,h=138"));
+        let mut payload = String::new();
+        for command in wire.split("\x1b_G").skip(1) {
+            let (header, rest) = command.split_once(';').unwrap();
+            let part = rest.split_once("\x1b\\").unwrap().0;
+            assert!(part.len() <= 4096);
+            assert_eq!(part.len() % 4, 0);
+            payload.push_str(part);
+            assert!(header.contains("q=2"));
+        }
+        assert_eq!(payload, frame_at(Duration::ZERO));
+    }
+}

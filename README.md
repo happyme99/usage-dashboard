@@ -42,7 +42,18 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-The reference-style Molecular Atlas animation (a vertical teal dot ribbon and a gold ligand) appears below the GPUs: `usage` draws a terminal adaptation with surface lighting, perspective, and separate front/rear layers, while `usage --web` embeds the Canvas banner. Both use an eight-second approach, binding, pulse, and release loop. The VS Code sidebar opened with `d` omits the animation. The terminal keeps quota and GPU rows first, then reserves at least 15 rows for the detailed animation on normal-sized screens. Scroll down with the wheel or arrow keys to see the complete banner in a shorter terminal. See the [native terminal preview](docs/terminal-molecular-preview.png).
+The Molecular Atlas animation appears below the GPUs. In [VS Code 1.110+](https://code.visualstudio.com/updates/v1_110/#kitty-graphics-protocol) (or another supported terminal with Kitty graphics), `usage` automatically displays the supplied 1104 × 258 animation as lossless PNG frames; the footer shows **HD**. This preserves the protein dots, thin molecular bonds, shading, and original eight-second loop. No extra runtime dependency is required. See the [pixel terminal preview](docs/terminal-hd-preview.png) and [frame provenance](assets/README.md).
+
+In VS Code workspace settings, enable:
+
+```json
+{
+  "terminal.integrated.enableImages": true,
+  "terminal.integrated.gpuAcceleration": "auto"
+}
+```
+
+Restart `usage` after enabling image support. If **Dots** still appears, open a new terminal tab and run `usage` again. Unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal keeps quota and GPU rows first; scroll with the wheel or arrow keys to see the complete banner in a shorter window. `usage --web` uses the Canvas banner. The VS Code sidebar opened with `d` omits the animation.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 

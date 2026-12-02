@@ -2,6 +2,7 @@ mod browser;
 mod data;
 mod discovery;
 mod gpu;
+mod graphics;
 mod ui;
 mod vscode;
 
@@ -246,6 +247,7 @@ fn interactive(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     args: &mut Args,
 ) -> io::Result<bool> {
+    let (mut graphics, mut pending_events) = graphics::Graphics::detect()?;
     let workers = start_workers(args);
     let mut providers = vec![Provider::new("claude"), Provider::new("codex")];
     let mut apis = vec![];
@@ -282,12 +284,15 @@ fn interactive(
             last_content = Instant::now();
             dirty = true;
         }
-        let draw_interval = if animated {
+        let draw_interval = if animated && graphics.is_some() {
+            Duration::from_millis(66)
+        } else if animated {
             Duration::from_millis(80)
         } else {
             Duration::from_secs(1)
         };
         if dirty || last_draw.elapsed() >= draw_interval {
+            let mut image_placement = None;
             terminal.draw(|frame| {
                 let area = frame.area();
                 let body = body.as_ref().expect("dashboard initialized");
@@ -314,14 +319,35 @@ fn interactive(
                 }
                 animated = art_height > 0 && offset.saturating_add(height) > art_top;
                 if animated {
-                    artwork.resize(ratatui::layout::Rect::new(0, 0, area.width, art_height));
-                    artwork.reset();
-                    discovery::render(artwork.area, &mut artwork, started.elapsed().as_secs_f64());
-                    for y in 0..height {
-                        let row = (y + offset).checked_sub(art_top);
-                        if let Some(row) = row.filter(|row| *row < art_height) {
-                            for x in 0..area.width {
-                                frame.buffer_mut()[(x, y)] = artwork[(x, row)].clone();
+                    if graphics.is_some() {
+                        let top = art_top.saturating_sub(offset);
+                        let skip_rows = offset.saturating_sub(art_top);
+                        let rows = (art_height - skip_rows).min(height - top);
+                        let area = ratatui::layout::Rect::new(0, top, area.width, rows);
+                        frame.render_widget(
+                            ratatui::widgets::Block::default()
+                                .style(Style::default().bg(Color::Rgb(18, 23, 32))),
+                            area,
+                        );
+                        image_placement = Some(graphics::Placement {
+                            area,
+                            skip_rows,
+                            total_rows: art_height,
+                        });
+                    } else {
+                        artwork.resize(ratatui::layout::Rect::new(0, 0, area.width, art_height));
+                        artwork.reset();
+                        discovery::render(
+                            artwork.area,
+                            &mut artwork,
+                            started.elapsed().as_secs_f64(),
+                        );
+                        for y in 0..height {
+                            let row = (y + offset).checked_sub(art_top);
+                            if let Some(row) = row.filter(|row| *row < art_height) {
+                                for x in 0..area.width {
+                                    frame.buffer_mut()[(x, y)] = artwork[(x, row)].clone();
+                                }
                             }
                         }
                     }
@@ -336,23 +362,36 @@ fn interactive(
                 } else {
                     ""
                 };
-                let footer = format!("{keys}  Wheel/↑↓ Scroll{more}");
+                let mode = if graphics.is_some() { "HD" } else { "Dots" };
+                let footer = format!("{keys}  {mode}  Wheel/↑↓ Scroll{more}");
                 frame.render_widget(
                     Paragraph::new(Line::from(footer)).style(Style::default().fg(Color::Gray)),
                     ratatui::layout::Rect::new(0, area.height.saturating_sub(1), area.width, 1),
                 );
             })?;
+            if let Some(graphics) = &mut graphics {
+                if let Some(placement) = image_placement {
+                    graphics.draw(placement, started.elapsed())?;
+                } else {
+                    graphics.clear()?;
+                }
+            }
             dirty = false;
             last_draw = Instant::now();
         }
-        if !event::poll(
-            draw_interval
-                .saturating_sub(last_draw.elapsed())
-                .min(Duration::from_millis(100)),
-        )? {
-            continue;
-        }
-        match event::read()? {
+        let input = if let Some(event) = pending_events.pop_front() {
+            event
+        } else {
+            if !event::poll(
+                draw_interval
+                    .saturating_sub(last_draw.elapsed())
+                    .min(Duration::from_millis(100)),
+            )? {
+                continue;
+            }
+            event::read()?
+        };
+        match input {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Char('q') => return Ok(false),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
