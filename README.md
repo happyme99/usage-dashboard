@@ -49,11 +49,11 @@ In VS Code workspace settings, enable:
 ```json
 {
   "terminal.integrated.enableImages": true,
-  "terminal.integrated.gpuAcceleration": "auto"
+  "terminal.integrated.gpuAcceleration": "on"
 }
 ```
 
-Restart `usage` after enabling image support. If **Dots** still appears, open a new terminal tab and run `usage` again. Unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal keeps quota and GPU rows first; scroll with the wheel or arrow keys to see the complete banner in a shorter window. `usage --web` uses the Canvas banner. The VS Code sidebar opened with `d` omits the animation.
+After changing these settings, open a **new terminal tab** and run `usage`; an existing terminal can retain its old renderer even after restarting the command. The footer must show **HD** to display the supplied GIF. If it still shows **Dots**, save your work and run **Developer: Reload Window** from the Command Palette, then open a new terminal. Image rendering requires WebGL; unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal keeps quota and GPU rows first; scroll with the wheel or arrow keys to see the complete banner in a shorter window. `usage --web` uses the Canvas banner. The VS Code sidebar opened with `d` omits the animation.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 
