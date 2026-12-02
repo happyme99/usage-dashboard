@@ -257,7 +257,7 @@ fn interactive(
     let mut last_draw = Instant::now() - Duration::from_secs(2);
     let mut last_content = last_draw;
     let started = Instant::now();
-    let mut body = None;
+    let mut body = Buffer::empty(ratatui::layout::Rect::default());
     let mut artwork = Buffer::empty(ratatui::layout::Rect::default());
     let mut animated = false;
     let mut dirty = true;
@@ -273,14 +273,14 @@ fn interactive(
         if dirty || last_content.elapsed() >= Duration::from_secs(1) {
             let mut display = providers.clone();
             data::apply_apis(&mut display, &apis);
-            body = Some(ui::content(
+            body = ui::content(
                 &display,
                 &gpu["gpu"],
                 gpu["gpu_error"].as_str().unwrap_or(""),
                 terminal.size()?.width,
                 window,
                 args,
-            ));
+            );
             last_content = Instant::now();
             dirty = true;
         }
@@ -295,7 +295,6 @@ fn interactive(
             let mut image_placement = None;
             terminal.draw(|frame| {
                 let area = frame.area();
-                let body = body.as_ref().expect("dashboard initialized");
                 let height = area.height.saturating_sub(1);
                 let art_top = body.area.height.saturating_add(1);
                 let spare = height.saturating_sub(art_top);
@@ -319,18 +318,18 @@ fn interactive(
                 }
                 animated = art_height > 0 && offset.saturating_add(height) > art_top;
                 if animated {
+                    let top = art_top.saturating_sub(offset);
+                    let skip_rows = offset.saturating_sub(art_top);
+                    let rows = (art_height - skip_rows).min(height - top);
+                    let visible = ratatui::layout::Rect::new(0, top, area.width, rows);
                     if graphics.is_some() {
-                        let top = art_top.saturating_sub(offset);
-                        let skip_rows = offset.saturating_sub(art_top);
-                        let rows = (art_height - skip_rows).min(height - top);
-                        let area = ratatui::layout::Rect::new(0, top, area.width, rows);
                         frame.render_widget(
                             ratatui::widgets::Block::default()
                                 .style(Style::default().bg(Color::Rgb(18, 23, 32))),
-                            area,
+                            visible,
                         );
                         image_placement = Some(graphics::Placement {
-                            area,
+                            area: visible,
                             skip_rows,
                             total_rows: art_height,
                         });
@@ -342,12 +341,10 @@ fn interactive(
                             &mut artwork,
                             started.elapsed().as_secs_f64(),
                         );
-                        for y in 0..height {
-                            let row = (y + offset).checked_sub(art_top);
-                            if let Some(row) = row.filter(|row| *row < art_height) {
-                                for x in 0..area.width {
-                                    frame.buffer_mut()[(x, y)] = artwork[(x, row)].clone();
-                                }
+                        for y in 0..rows {
+                            for x in 0..area.width {
+                                frame.buffer_mut()[(x, top + y)] =
+                                    artwork[(x, skip_rows + y)].clone();
                             }
                         }
                     }
