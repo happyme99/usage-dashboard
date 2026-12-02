@@ -1,11 +1,11 @@
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -418,22 +418,177 @@ impl Collector {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Api {
     pub data: Value,
     pub at: f64,
     pub error: String,
 }
-pub fn retain_api(apis: &mut Vec<Api>, values: Vec<Api>) {
-    for (index, value) in values.into_iter().enumerate() {
-        if apis.len() <= index {
-            apis.push(value);
-        } else if value.data.is_null() {
-            apis[index].error = value.error;
-        } else {
-            apis[index] = value;
-        }
+#[derive(Default, Deserialize, Serialize)]
+struct ApiCache {
+    api: Api,
+    retry_at: f64,
+    failures: u32,
+}
+struct ApiLock(PathBuf);
+impl Drop for ApiLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
     }
+}
+fn load_api_cache(path: &Path) -> ApiCache {
+    serde_json::from_value(read_json(path)).unwrap_or_default()
+}
+fn rate_limit_delay(header: Option<&str>, failures: u32, current: f64) -> f64 {
+    let backoff = (300u64 * 2u64.pow(failures.saturating_sub(1).min(3))).min(1800) as f64;
+    let requested = header
+        .and_then(|value| {
+            value.parse::<f64>().ok().or_else(|| {
+                DateTime::parse_from_rfc2822(value)
+                    .ok()
+                    .map(|at| at.timestamp() as f64 - current)
+            })
+        })
+        .filter(|value| value.is_finite())
+        .unwrap_or(0.0);
+    backoff.max(requested)
+}
+fn cached_api(path: &Path, fetch: impl FnOnce() -> Option<ureq::Response>) -> Api {
+    let result = (|| -> std::io::Result<Api> {
+        let directory = path.parent().expect("API cache directory");
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(directory)?;
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
+        let lock = path.with_extension("lock");
+        let mut cached = load_api_cache(path);
+        if cached.retry_at > now() {
+            return Ok(cached.api);
+        }
+        let mut guard = None;
+        for _ in 0..80 {
+            match fs::create_dir(&lock) {
+                Ok(()) => {
+                    guard = Some(ApiLock(lock.clone()));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&lock)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|modified| modified.elapsed().ok())
+                        .is_some_and(|age| age > Duration::from_secs(30));
+                    if stale {
+                        let _ = fs::remove_dir(&lock);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                    cached = load_api_cache(path);
+                    if cached.retry_at > now() {
+                        return Ok(cached.api);
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let Some(_guard) = guard else {
+            cached.api.error = "Usage update in progress; retrying".into();
+            return Ok(cached.api);
+        };
+        // Another monitor may have finished between our cache read and lock acquisition.
+        cached = load_api_cache(path);
+        if cached.retry_at > now() {
+            return Ok(cached.api);
+        }
+        let current = now();
+        cached.retry_at = current + 60.0;
+        match fetch() {
+            Some(response) if (200..300).contains(&response.status()) => {
+                match response.into_json::<Value>() {
+                    Ok(data)
+                        if data["five_hour"].is_object()
+                            || data["seven_day"].is_object()
+                            || data["rate_limit"].is_object() =>
+                    {
+                        cached.api = Api {
+                            data,
+                            at: now(),
+                            error: String::new(),
+                        };
+                        cached.failures = 0;
+                    }
+                    _ => cached.api.error = "Invalid usage API response".into(),
+                }
+            }
+            Some(response) if response.status() == 429 => {
+                cached.failures = cached.failures.saturating_add(1);
+                cached.retry_at = current
+                    + rate_limit_delay(response.header("Retry-After"), cached.failures, current);
+                cached.api.error = "Rate limited (429)".into();
+            }
+            Some(response) => {
+                let status = response.status();
+                if status == 401 || status == 403 {
+                    cached.api = Api::default();
+                }
+                cached.api.error = if status == 401 {
+                    "Login expired; sign in through the CLI".into()
+                } else {
+                    format!("Usage API HTTP {status}")
+                };
+            }
+            None => cached.api.error = "Usage API unreachable".into(),
+        }
+        if !cached.api.error.is_empty() {
+            let retry = DateTime::<Utc>::from_timestamp(cached.retry_at as i64, 0)
+                .map(|at| {
+                    at.with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap())
+                        .format("%m/%d (%a) %H:%M KST")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            cached.api.error = format!(
+                "{}{} · retry {retry}",
+                if cached.api.data.is_null() {
+                    ""
+                } else {
+                    "Cached · "
+                },
+                cached.api.error
+            );
+        }
+        use std::io::Write;
+        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+        let write = (|| -> std::io::Result<()> {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&temporary)?;
+            file.write_all(&serde_json::to_vec(&cached)?)?;
+            fs::rename(&temporary, path)
+        })();
+        if write.is_err() {
+            let _ = fs::remove_file(&temporary);
+            cached.api.error = format!("{} · Usage cache write failed", cached.api.error)
+                .trim_start_matches(" · ")
+                .into();
+        }
+        Ok(cached.api)
+    })();
+    result.unwrap_or_else(|_| {
+        let mut api = load_api_cache(path).api;
+        api.error = "Usage cache unavailable".into();
+        api
+    })
+}
+fn api_cache_path(root: &Path, provider: &str, account: &str) -> PathBuf {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    account.hash(&mut hash);
+    root.join(".cache/usage-dashboard/api")
+        .join(format!("{provider}-{:016x}.json", hash.finish()))
 }
 pub fn fetch_apis(root: &Path) -> Vec<Api> {
     let agent = ureq::AgentBuilder::new()
@@ -443,20 +598,21 @@ pub fn fetch_apis(root: &Path) -> Vec<Api> {
     let codex = read_json(&root.join(".codex/auth.json"));
     [
         (
+            "claude",
             "https://api.anthropic.com/api/oauth/usage",
             &claude["claudeAiOauth"]["accessToken"],
-            None,
+            claude["claudeAiOauth"]["accountUuid"].as_str(),
         ),
         (
+            "codex",
             "https://chatgpt.com/backend-api/wham/usage",
             &codex["tokens"]["access_token"],
             codex["tokens"]["account_id"].as_str(),
         ),
     ]
     .into_iter()
-    .enumerate()
-    .map(|(i, (url, token, account))| {
-        let Some(token) = token.as_str() else {
+    .map(|(provider, url, token, account)| {
+        let Some(token) = token.as_str().filter(|value| !value.is_empty()) else {
             return Api {
                 error: "Sign in through the CLI to see quota".into(),
                 ..Api::default()
@@ -466,38 +622,23 @@ pub fn fetch_apis(root: &Path) -> Vec<Api> {
             .get(url)
             .set("Authorization", &format!("Bearer {token}"))
             .set("Accept", "application/json");
-        if i == 0 {
+        if provider == "claude" {
             request = request
                 .set("anthropic-beta", "oauth-2025-04-20")
                 .set("User-Agent", "claude-code/2.1");
-        }
-        if i == 1 {
+        } else {
             request = request.set("User-Agent", "codex-cli/0.171");
+            if let Some(account) = account {
+                request = request.set("ChatGPT-Account-Id", account);
+            }
         }
-        if let Some(account) = account {
-            request = request.set("ChatGPT-Account-Id", account);
-        }
-        match request
-            .call()
-            .map_err(|error| match error {
-                ureq::Error::Status(status, _) => format!("Usage API HTTP {status}"),
-                _ => "Usage API unreachable".to_string(),
-            })
-            .and_then(|response| {
-                response
-                    .into_json::<Value>()
-                    .map_err(|_| "Invalid usage API response".to_string())
-            }) {
-            Ok(data) => Api {
-                data,
-                at: now(),
-                error: String::new(),
+        cached_api(
+            &api_cache_path(root, provider, account.unwrap_or(token)),
+            || match request.call() {
+                Ok(response) | Err(ureq::Error::Status(_, response)) => Some(response),
+                Err(_) => None,
             },
-            Err(error) => Api {
-                error,
-                ..Api::default()
-            },
-        }
+        )
     })
     .collect()
 }
@@ -570,38 +711,163 @@ pub fn apply_apis(providers: &mut [Provider], apis: &[Api]) {
 mod tests {
     use super::*;
     use serde_json::json;
+    struct TestCache(PathBuf);
+    impl TestCache {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            Self(std::env::temp_dir().join(format!(
+                "usage-api-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            )))
+        }
+        fn path(&self) -> PathBuf {
+            self.0.join("claude.json")
+        }
+        fn expire(&self) {
+            let mut cached = load_api_cache(&self.path());
+            cached.retry_at = 0.0;
+            fs::write(self.path(), serde_json::to_vec(&cached).unwrap()).unwrap();
+        }
+    }
+    impl Drop for TestCache {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    fn api_response(status: u16, headers: &str, body: &str) -> Option<ureq::Response> {
+        let response: ureq::Response = format!("HTTP/1.1 {status} Test\r\n{headers}\r\n{body}")
+            .parse()
+            .unwrap();
+        Some(response)
+    }
     #[test]
-    fn api_errors_keep_last_success_until_recovery() {
-        let mut apis = vec![];
-        retain_api(
-            &mut apis,
-            vec![Api {
-                data: json!({"used": 10}),
-                at: 1.0,
-                ..Api::default()
-            }],
+    fn shared_cache_survives_restarts_errors_and_recovers() {
+        let cache = TestCache::new();
+        let initial = cached_api(&cache.path(), || {
+            api_response(200, "", r#"{"five_hour":{"utilization":25}}"#)
+        });
+        assert_eq!(initial.data["five_hour"]["utilization"], 25);
+        let restarted = cached_api(&cache.path(), || panic!("restart must reuse fresh cache"));
+        assert_eq!(restarted.at, initial.at);
+        assert_eq!(
+            fs::metadata(cache.path()).unwrap().permissions().mode() & 0o777,
+            0o600
         );
-        retain_api(
-            &mut apis,
-            vec![Api {
-                error: "unreachable".into(),
-                ..Api::default()
-            }],
+        assert_eq!(
+            fs::metadata(&cache.0).unwrap().permissions().mode() & 0o777,
+            0o700
         );
-        assert_eq!(apis[0].data, json!({"used": 10}));
-        assert_eq!(apis[0].at, 1.0);
-        assert_eq!(apis[0].error, "unreachable");
-        retain_api(
-            &mut apis,
-            vec![Api {
-                data: json!({"used": 20}),
-                at: 2.0,
-                ..Api::default()
-            }],
+        cache.expire();
+        let before = now();
+        let limited = cached_api(&cache.path(), || {
+            api_response(429, "Retry-After: 0\r\n", "{}")
+        });
+        assert_eq!(limited.data, initial.data);
+        assert!(limited.error.contains("Cached"));
+        assert!(limited.error.contains("429"));
+        assert!(limited.error.contains("KST"));
+        let mut providers = vec![Provider::new("claude")];
+        apply_apis(&mut providers, std::slice::from_ref(&limited));
+        assert_eq!(
+            providers[0].primary_quota.as_ref().unwrap().used_percent,
+            Some(25.0)
         );
-        assert_eq!(apis[0].data, json!({"used": 20}));
-        assert_eq!(apis[0].at, 2.0);
-        assert!(apis[0].error.is_empty());
+        assert!(providers[0].quota_note.contains("Cached"));
+        assert!(load_api_cache(&cache.path()).retry_at >= before + 300.0);
+        cached_api(&cache.path(), || {
+            panic!("manual refresh must honor shared cooldown")
+        });
+        cache.expire();
+        cached_api(&cache.path(), || api_response(429, "", "{}"));
+        assert!(load_api_cache(&cache.path()).retry_at >= before + 600.0);
+        cache.expire();
+        let invalid = cached_api(&cache.path(), || api_response(200, "", "{}"));
+        assert_eq!(invalid.data, initial.data);
+        assert!(invalid.error.contains("Invalid"));
+        cache.expire();
+        let unreachable = cached_api(&cache.path(), || None);
+        assert_eq!(unreachable.data, initial.data);
+        assert!(unreachable.error.contains("unreachable"));
+        cache.expire();
+        let recovered = cached_api(&cache.path(), || {
+            api_response(200, "", r#"{"five_hour":{"utilization":31}}"#)
+        });
+        assert_eq!(recovered.data["five_hour"]["utilization"], 31);
+        assert!(recovered.error.is_empty());
+        assert_eq!(load_api_cache(&cache.path()).failures, 0);
+        cache.expire();
+        let expired = cached_api(&cache.path(), || api_response(401, "", "{}"));
+        assert!(expired.data.is_null());
+        assert!(expired.error.contains("Login expired"));
+        assert!(load_api_cache(&cache.path()).api.data.is_null());
+    }
+    #[test]
+    fn simultaneous_monitors_make_one_request() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc, Barrier,
+        };
+        let cache = TestCache::new();
+        let count = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(4));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let path = cache.path();
+                let count = count.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    cached_api(&path, || {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(150));
+                        api_response(200, "", r#"{"five_hour":{"utilization":25}}"#)
+                    })
+                })
+            })
+            .collect();
+        for thread in threads {
+            assert_eq!(thread.join().unwrap().data["five_hour"]["utilization"], 25);
+        }
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(!cache.path().with_extension("lock").exists());
+    }
+    #[test]
+    fn retry_after_dates_and_account_isolation() {
+        let current = 1796200000.0;
+        assert_eq!(rate_limit_delay(Some("0"), 1, current), 300.0);
+        assert_eq!(rate_limit_delay(Some("900"), 1, current), 900.0);
+        assert_eq!(rate_limit_delay(Some("bad"), 20, current), 1800.0);
+        let at = DateTime::<Utc>::from_timestamp(current as i64 + 1200, 0)
+            .unwrap()
+            .to_rfc2822();
+        assert_eq!(rate_limit_delay(Some(&at), 1, current), 1200.0);
+        assert_ne!(
+            api_cache_path(Path::new("/tmp"), "claude", "account-a"),
+            api_cache_path(Path::new("/tmp"), "claude", "account-b")
+        );
+        let cache = TestCache::new();
+        fs::create_dir_all(&cache.0).unwrap();
+        fs::write(cache.path(), "{partial").unwrap();
+        let empty = cached_api(&cache.path(), || api_response(429, "", "{}"));
+        assert!(empty.data.is_null());
+        assert!(empty.error.contains("429"));
+        assert!(!empty.error.contains("Cached"));
+        cache.expire();
+        let lock = cache.path().with_extension("lock");
+        fs::create_dir(&lock).unwrap();
+        File::open(&lock)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(31)),
+            )
+            .unwrap();
+        let recovered = cached_api(&cache.path(), || {
+            api_response(200, "", r#"{"five_hour":{"utilization":10}}"#)
+        });
+        assert_eq!(recovered.data["five_hour"]["utilization"], 10);
+        assert!(!lock.exists());
     }
     #[test]
     fn incremental_logs_handle_duplicates_partial_lines_and_truncation() {

@@ -54,7 +54,7 @@ pub fn serve(args: &Args) -> io::Result<()> {
             match update {
                 Update::Ai(value) => providers = value,
                 Update::Gpu(value) => gpu = value,
-                Update::Api(values) => data::retain_api(&mut apis, values),
+                Update::Api(values) => apis = values,
             }
         }
         match listener.accept() {
