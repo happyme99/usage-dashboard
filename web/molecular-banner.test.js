@@ -6,10 +6,10 @@ const vm=require("node:vm");
 const source=fs.readFileSync(__dirname+"/molecular-banner.html","utf8").match(/<script>([\s\S]*?)<\/script>/)[1];
 function setup(reduced=false) {
   let width=1104;
-  const handlers={},attributes={};
+  const handlers={},attributes={},texts=[];
   let frames=0,cancelled=0;
   const noop=()=>{};
-  const context=new Proxy({createRadialGradient:()=>({addColorStop:noop})},{get:(target,key)=>key in target?target[key]:noop});
+  const context=new Proxy({fillText:(...args)=>texts.push(args),createRadialGradient:()=>({addColorStop:noop})},{get:(target,key)=>key in target?target[key]:noop});
   const canvas={getContext:()=>context,getBoundingClientRect:()=>({width,height:width*258/1104})};
   const button={setAttribute:(key,value)=>{attributes[key]=value;},addEventListener:(key,fn)=>{handlers[key]=fn;}};
   const document={hidden:false,getElementById:id=>id==="molecule"?canvas:button,addEventListener:(key,fn)=>{handlers[key]=fn;}};
@@ -17,7 +17,7 @@ function setup(reduced=false) {
   const sandbox=vm.createContext({console,document,window:{addEventListener:noop},devicePixelRatio:2,matchMedia:()=>media,
     ResizeObserver:class{observe(){}},requestAnimationFrame:()=>++frames,cancelAnimationFrame:()=>cancelled++});
   vm.runInContext(source,sandbox);
-  return {run:code=>vm.runInContext(code,sandbox),canvas,button,document,attributes,handlers,
+  return {run:code=>vm.runInContext(code,sandbox),canvas,button,document,attributes,handlers,texts,
     setWidth:value=>{width=value;},frames:()=>frames,cancelled:()=>cancelled};
 }
 test("eight-second loop returns exactly to its start and sequences binding",()=>{
@@ -49,4 +49,18 @@ test("responsive backing store, pause, visibility, and reduced motion",()=>{
   const reduced=setup(true);
   assert.equal(reduced.frames(),0);assert.equal(reduced.button.textContent,"Play");
   reduced.handlers.click();assert.equal(reduced.button.textContent,"Pause");assert.ok(reduced.frames()>0);
+});
+
+test("reference layout uses a tall twisted dot column and atlas labels",()=>{
+  const app=setup();
+  const shape=app.run(`(() => {
+    const xs=protein.map(p=>p.position[0]),ys=protein.map(p=>p.position[1]);
+    return {width:Math.max(...xs)-Math.min(...xs),height:Math.max(...ys)-Math.min(...ys)};
+  })()`);
+  assert.ok(shape.width>100 && shape.width<140);
+  assert.equal(shape.height,190);
+  assert.ok(shape.height>shape.width*1.5);
+  assert.ok(app.texts.some(([label,x,y])=>label==="MOLECULAR ATLAS"&&x===25&&y===20));
+  assert.ok(app.texts.some(([label,x,y])=>label==="PROTEIN"&&x===26&&y===42));
+  assert.ok(app.texts.some(([label,x,y])=>label==="LIGAND"&&x===808&&y===42));
 });

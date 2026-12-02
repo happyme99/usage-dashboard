@@ -13,9 +13,9 @@ use std::sync::OnceLock;
 type Point = [f64; 3];
 const W: f64 = 1104.0;
 const H: f64 = 258.0;
-const ANCHOR: Point = [104.0, -3.0, 12.0];
-const BACK: Color = Color::Rgb(22, 28, 38);
-const GOLD: Color = Color::Rgb(250, 207, 131);
+const ANCHOR: Point = [81.0, 5.0, 7.0];
+const BACK: Color = Color::Rgb(18, 23, 32);
+const GOLD: Color = Color::Rgb(250, 201, 116);
 struct Scene {
     protein: Vec<(Point, f64)>,
     atoms: Vec<Point>,
@@ -43,26 +43,26 @@ fn mix(a: f64, b: f64, t: f64) -> f64 {
 }
 fn state(seconds: f64) -> State {
     let phase = seconds.rem_euclid(8.0) / 8.0;
-    let travel = if phase < 0.15 {
+    let travel = if phase < 0.20 {
         0.0
-    } else if phase < 0.43 {
-        ease((phase - 0.15) / 0.28)
-    } else if phase < 0.67 {
+    } else if phase < 0.45 {
+        ease((phase - 0.20) / 0.25)
+    } else if phase < 0.72 {
         1.0
-    } else if phase < 0.94 {
-        1.0 - ease((phase - 0.67) / 0.27)
+    } else if phase < 0.96 {
+        1.0 - ease((phase - 0.72) / 0.24)
     } else {
         0.0
     };
-    let contact = smooth((phase - 0.43) / 0.055) * (1.0 - smooth((phase - 0.67) / 0.065));
+    let contact = smooth((phase - 0.45) / 0.05) * (1.0 - smooth((phase - 0.72) / 0.06));
     let pulse = contact
         * ((-((phase - 0.515) / 0.021).powi(2)).exp()
             + 0.68 * (-((phase - 0.60) / 0.024).powi(2)).exp());
-    let label = if !(0.15..0.94).contains(&phase) {
+    let label = if !(0.20..0.96).contains(&phase) {
         "EXPLORING"
-    } else if phase < 0.43 {
+    } else if phase < 0.45 {
         "APPROACH"
-    } else if phase < 0.67 {
+    } else if phase < 0.72 {
         "BOUND"
     } else {
         "RELEASE"
@@ -85,31 +85,32 @@ fn rotate([x, y, z]: Point, [yaw, pitch, roll]: Point) -> Point {
     [a * cz - c * sz, a * sz + c * cz, y * sx + b * cx]
 }
 fn project([x, y, z]: Point) -> Point {
-    let p = 900.0 / (900.0 - z);
-    [552.0 + x * p, 140.0 - y * p, z]
+    [552.0 + x, 133.0 - y, z]
 }
 fn scene() -> &'static Scene {
     static SCENE: OnceLock<Scene> = OnceLock::new();
     SCENE.get_or_init(|| {
         // Same schematic shape as the Canvas banner, sampled for a terminal's dot grid.
-        let protein: Vec<_> = (0..900)
+        let protein: Vec<_> = (0..48 * 30)
             .map(|i| {
-                let ny = 1.0 - 2.0 * (i as f64 + 0.5) / 900.0;
-                let angle = i as f64 * std::f64::consts::PI * (3.0 - 5.0f64.sqrt());
-                let radius = (1.0 - ny * ny).sqrt();
-                let nx = angle.cos() * radius;
-                let nz = angle.sin() * radius;
-                let rough = 1.0
-                    + 0.055 * (ny * 7.0 + nz * 3.0).sin() * (nx * 5.0).cos()
-                    + 0.035 * (nz * 11.0 - nx * 4.0).sin();
-                let (mut x, y, z) = (nx * 134.0 * rough, ny * 76.0 * rough, nz * 66.0 * rough);
-                if x > 0.0 {
-                    x -= 64.0 * (-(y / 27.0).powi(2) - (z / 33.0).powi(2)).exp() * nx * nx;
-                }
-                let distance =
-                    ((x - ANCHOR[0]).powi(2) + (y - ANCHOR[1]).powi(2) + (z - ANCHOR[2]).powi(2))
-                        .sqrt();
-                ([x, y, z], 1.0 - smooth((distance - 23.0) / 39.0))
+                let row = i / 30;
+                let column = i % 30;
+                let y = 38.0 + row as f64 * 190.0 / 47.0;
+                let center = 10.0 * ((y - 28.0) * std::f64::consts::TAU / 140.0).cos();
+                let radius = 51.0
+                    - 28.0 * (-((y - 106.0) / 15.0).powi(2)).exp()
+                    - 28.0 * (-((y - 202.0) / 15.0).powi(2)).exp();
+                let angle = column as f64 * std::f64::consts::TAU / 30.0 + (y - 38.0) * 0.024;
+                let p = [
+                    center + radius * angle.cos(),
+                    133.0 - y,
+                    radius * angle.sin() * 0.75,
+                ];
+                let distance = (0..3)
+                    .map(|i| (p[i] - ANCHOR[i]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                (p, 1.0 - smooth((distance - 24.0) / 36.0))
             })
             .collect();
         let mut atoms = Vec::new();
@@ -118,21 +119,26 @@ fn scene() -> &'static Scene {
             for i in 0..6 {
                 let a = i as f64 * std::f64::consts::TAU / 6.0;
                 atoms.push([
-                    a.cos() * 18.0 + if ring == 1 { 23.0 } else { -23.0 },
-                    a.sin() * 18.0,
+                    a.cos() * 14.5 + if ring == 1 { 18.5 } else { -18.5 },
+                    a.sin() * 14.5,
                     (a * 2.0 + ring as f64).sin() * 5.0,
                 ]);
                 bonds.push((ring * 6 + i, ring * 6 + (i + 1) % 6));
             }
         }
-        atoms.extend([[-51.0, 12.0, 5.0], [51.0, -12.0, -2.0], [62.0, 0.0, 3.0]]);
-        bonds.extend([(0, 9), (3, 12), (6, 13), (13, 14)]);
+        atoms.extend([
+            [-50.0, 10.0, 0.0],
+            [53.0, 2.0, 0.0],
+            [64.0, -5.0, 0.0],
+            [-57.0, 28.0, 0.0],
+        ]);
+        bonds.extend([(0, 9), (3, 12), (6, 13), (13, 14), (12, 15)]);
         let contacts = [2, 7, 12]
             .into_iter()
             .map(|atom| {
                 let distance = |p: Point| {
                     (0..3)
-                        .map(|i| (p[i] - atoms[atom][i] - ANCHOR[i]).powi(2))
+                        .map(|i| (p[i] - atoms[atom][i] * 0.78 - ANCHOR[i]).powi(2))
                         .sum::<f64>()
                 };
                 let index = protein
@@ -159,21 +165,17 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
     let scene = scene();
     let state = state(elapsed);
     let angle = state.phase * std::f64::consts::TAU;
-    let angles = [
-        0.14 + 0.16 * angle.sin(),
-        -0.10 + 0.065 * angle.cos(),
-        -0.05 + 0.045 * angle.sin(),
-    ];
+    let angles = [0.18 * angle.sin(), 0.0, 0.0];
     let free = [
-        0.40 + 0.24 * (angle + 0.5).sin(),
-        0.15 + 0.15 * (angle - 0.6).cos(),
-        -0.18 + 0.12 * (angle * 2.0).sin(),
+        0.20 + 0.12 * angle.sin(),
+        0.08 * angle.sin(),
+        0.38 + 0.08 * angle.sin(),
     ];
     let ligand_angles = std::array::from_fn(|i| mix(free[i], angles[i], state.travel));
     let anchor = rotate(ANCHOR, angles);
     let center = [
-        mix(285.0, -215.0 + anchor[0], state.travel),
-        mix(3.0 * angle.sin(), anchor[1], state.travel),
+        mix(295.0, -167.0 + anchor[0], state.travel),
+        mix(9.0 + 2.0 * angle.sin(), anchor[1], state.travel),
         mix(0.0, anchor[2], state.travel),
     ];
     let protein: Vec<_> = scene
@@ -181,7 +183,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
         .iter()
         .map(|(p, _)| {
             let r = rotate(*p, angles);
-            project([r[0] - 215.0, r[1], r[2]])
+            project([r[0] - 167.0, r[1], r[2]])
         })
         .collect();
     let ligand: Vec<_> = scene
@@ -189,7 +191,9 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
         .iter()
         .map(|p| {
             let r = rotate(*p, ligand_angles);
-            project(std::array::from_fn(|i| r[i] + center[i]))
+            project(std::array::from_fn(|i| {
+                r[i] * (1.0 - 0.22 * state.travel) + center[i]
+            }))
         })
         .collect();
     let mut order: Vec<_> = (0..protein.len()).collect();
@@ -200,11 +204,11 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
         .border_style(Style::default().fg(Color::Rgb(54, 65, 82)))
         .style(Style::default().bg(BACK))
         .title(Line::styled(
-            "─ MOLECULAR BINDING ",
+            "─ MOLECULAR ATLAS ",
             Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
         ))
         .title_bottom(Line::styled(
-            format!("─ PROTEIN · {} · LIGAND ", state.label),
+            format!("─ PROTEIN + LIGAND / {} / LOOP 08s ", state.label),
             Color::Rgb(147, 159, 178),
         ));
     Canvas::default()
@@ -213,12 +217,40 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
         .x_bounds([0.0, W])
         .y_bounds([0.0, H])
         .paint(|context| {
+            if area.width >= 80 {
+                context.print(
+                    26.0,
+                    H - 42.0,
+                    ratatui::text::Span::styled("PROTEIN", Color::Rgb(89, 226, 206)),
+                );
+                context.print(808.0, H - 42.0, ratatui::text::Span::styled("LIGAND", GOLD));
+                let label = match state.label {
+                    "EXPLORING" => "IDLE / ROTATING",
+                    "APPROACH" => "APPROACH / POCKET SEARCH",
+                    "BOUND" => "BOUND / CONTACT PULSE",
+                    _ => "RELEASE / RETURN",
+                };
+                context.print(
+                    700.0,
+                    H - 212.0,
+                    ratatui::text::Span::styled(label, Color::Rgb(99, 124, 135)),
+                );
+            }
+            for i in 0..26 {
+                context.draw(&Points {
+                    coords: &[(
+                        500.0 + i as f64 * 10.0,
+                        H - 125.0 - (i as f64 * 0.28 + angle).sin() * 3.0,
+                    )],
+                    color: Color::Rgb(34, 50, 52),
+                });
+            }
             for &i in &order {
                 let p = protein[i];
                 let gold = scene.protein[i].1 * state.contact;
-                let brightness = 0.25 + 0.7 * ((p[2] + 80.0) / 160.0).clamp(0.0, 1.0);
+                let brightness = 0.35 + 0.56 * ((p[2] + 45.0) / 90.0).clamp(0.0, 1.0);
                 let rgb: [u8; 3] = std::array::from_fn(|i| {
-                    (mix([69.0, 207.0, 192.0][i], [246.0, 199.0, 116.0][i], gold) * brightness)
+                    (mix([88.0, 207.0, 178.0][i], [250.0, 201.0, 116.0][i], gold) * brightness)
                         as u8
                 });
                 context.draw(&Points {
@@ -254,16 +286,20 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
                 });
             }
             context.layer();
-            for p in &ligand {
+            for (index, p) in ligand.iter().enumerate() {
                 context.draw(&Circle {
                     x: p[0],
                     y: H - p[1],
-                    radius: 3.5,
-                    color: GOLD,
+                    radius: 2.5,
+                    color: if index == 15 {
+                        Color::Rgb(99, 222, 195)
+                    } else {
+                        GOLD
+                    },
                 });
             }
             if state.pulse > 0.02 {
-                let p = project([anchor[0] - 215.0, anchor[1], anchor[2]]);
+                let p = project([anchor[0] - 167.0, anchor[1], anchor[2]]);
                 context.draw(&Circle {
                     x: p[0],
                     y: H - p[1],
@@ -289,10 +325,22 @@ mod tests {
         assert_eq!(state(4.3).contact, 1.0);
         assert_eq!(state(6.0).label, "RELEASE");
         assert!(state(4.12).pulse > 0.9);
-        assert_eq!(scene().protein.len(), 900);
-        assert_eq!(scene().atoms.len(), 15);
+        assert_eq!(scene().protein.len(), 1440);
+        let width = scene()
+            .protein
+            .iter()
+            .map(|(p, _)| p[0])
+            .fold(f64::NEG_INFINITY, f64::max)
+            - scene()
+                .protein
+                .iter()
+                .map(|(p, _)| p[0])
+                .fold(f64::INFINITY, f64::min);
+        assert!((100.0..140.0).contains(&width));
+        assert!(190.0 > width * 1.5);
+        assert_eq!(scene().atoms.len(), 16);
         for &(a, b) in &scene().bonds {
-            assert!(a < 15 && b < 15);
+            assert!(a < 16 && b < 16);
         }
     }
     #[test]

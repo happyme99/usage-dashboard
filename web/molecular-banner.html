@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Molecular binding — concept banner</title>
 <style>
-:root{color-scheme:dark;background:#0b111b}
+:root{color-scheme:dark;background:#121720}
 *{box-sizing:border-box}
-body{margin:0;display:grid;justify-items:center;background:#0b111b}
-.banner{position:relative;margin:0;width:100%;max-width:1104px;aspect-ratio:1104/258;overflow:hidden;border-radius:6px;background:#101925}
+body{margin:0;display:grid;justify-items:center;background:#121720}
+.banner{position:relative;margin:0;width:100%;max-width:1104px;aspect-ratio:1104/258;overflow:hidden;border-radius:6px;background:#121720}
 canvas{display:block;width:100%;height:100%}
-.motion{position:absolute;top:clamp(5px,4.6%,12px);right:clamp(7px,1.8%,20px);min-width:42px;min-height:24px;padding:3px 7px;border:1px solid transparent;border-radius:3px;background:transparent;color:#7e91a4;font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;cursor:pointer}
+.motion{position:absolute;top:28px;right:clamp(7px,1.8%,20px);min-width:42px;min-height:24px;padding:3px 7px;border:1px solid transparent;border-radius:3px;background:transparent;color:#7e91a4;font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;cursor:pointer;opacity:0}
+.banner:hover .motion,.banner:focus-within .motion{opacity:1}
 .motion:hover{border-color:#344758;color:#d2dce5;background:#142130}
 .motion:focus-visible{outline:1px solid #e6bf7c;outline-offset:2px}
 </style>
@@ -28,7 +29,7 @@ const context = canvas.getContext("2d");
 const motionButton = document.getElementById("motion");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const font = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-const anchor = [104, -3, 12];
+const anchor = [81, 5, 7];
 const TAU = Math.PI * 2;
 const clamp = value => Math.max(0, Math.min(1, value));
 const mix = (a,b,t) => a + (b-a)*t;
@@ -36,11 +37,11 @@ const smooth = value => {const t=clamp(value);return t*t*(3-2*t);};
 const ease = value => {const t=clamp(value);return t*t*t*(t*(t*6-15)+10);};
 function stateAt(seconds) {
   const phase = ((seconds % DURATION) + DURATION) % DURATION / DURATION;
-  const travel = phase < .15 ? 0 : phase < .43 ? ease((phase-.15)/.28)
-    : phase < .67 ? 1 : phase < .94 ? 1-ease((phase-.67)/.27) : 0;
-  const contact = smooth((phase-.43)/.055) * (1-smooth((phase-.67)/.065));
+  const travel = phase < .20 ? 0 : phase < .45 ? ease((phase-.20)/.25)
+    : phase < .72 ? 1 : phase < .96 ? 1-ease((phase-.72)/.24) : 0;
+  const contact = smooth((phase-.45)/.05) * (1-smooth((phase-.72)/.06));
   const pulse = contact * (Math.exp(-(((phase-.515)/.021)**2)) + .68*Math.exp(-(((phase-.60)/.024)**2)));
-  const label = phase < .15 || phase >= .94 ? "EXPLORING" : phase < .43 ? "APPROACH" : phase < .67 ? "BOUND" : "RELEASE";
+  const label = phase < .20 || phase >= .96 ? "EXPLORING" : phase < .45 ? "APPROACH" : phase < .72 ? "BOUND" : "RELEASE";
   return {phase,travel,contact,pulse,label};
 }
 function rotation(yaw,pitch,roll) {
@@ -51,34 +52,29 @@ function rotation(yaw,pitch,roll) {
   };
 }
 function project([x,y,z]) {
-  const perspective=900/(900-z);
-  return [552+x*perspective,140-y*perspective,z];
+  return [552+x,133-y,z];
 }
-const protein = Array.from({length:2400},(_,index) => {
-  const ny=1-2*(index+.5)/2400;
-  const angle=index*Math.PI*(3-Math.sqrt(5));
-  const radius=Math.sqrt(1-ny*ny);
-  const nx=Math.cos(angle)*radius,nz=Math.sin(angle)*radius;
-  const rough=1+.055*Math.sin(ny*7+nz*3)*Math.cos(nx*5)+.035*Math.sin(nz*11-nx*4);
-  let x=nx*134*rough;
-  const y=ny*76*rough,z=nz*66*rough;
-  // Indent the forward-right surface to form a readable binding cleft.
-  if(x>0)x-=64*Math.exp(-((y/27)**2)-((z/33)**2))*nx*nx;
-  const position=[x,y,z];
-  const distance=Math.hypot(x-anchor[0],y-anchor[1],z-anchor[2]);
-  return {position,patch:1-smooth((distance-23)/39),screen:[0,0,0],size:1};
+const protein = Array.from({length:48*30},(_,index) => {
+  const row=Math.floor(index/30),column=index%30;
+  const y=38+row*190/47;
+  const center=10*Math.cos((y-28)*TAU/140);
+  const radius=51-28*Math.exp(-(((y-106)/15)**2))-28*Math.exp(-(((y-202)/15)**2));
+  const angle=column*TAU/30+(y-38)*.024;
+  const position=[center+radius*Math.cos(angle),133-y,radius*Math.sin(angle)*.75];
+  const distance=Math.hypot(...position.map((value,i)=>value-anchor[i]));
+  return {position,patch:1-smooth((distance-24)/36),screen:[0,0,0],size:1};
 });
 const atoms=[];
 for(let ring=0;ring<2;ring++)for(let i=0;i<6;i++) {
   const a=i*TAU/6;
-  atoms.push([Math.cos(a)*18+(ring?23:-23),Math.sin(a)*18,Math.sin(a*2+ring)*5]);
+  atoms.push([Math.cos(a)*14.5+(ring?18.5:-18.5),Math.sin(a)*14.5,Math.sin(a*2+ring)*5]);
 }
-atoms.push([-51,12,5],[51,-12,-2],[62,0,3]);
+atoms.push([-50,10,0],[53,2,0],[64,-5,0],[-57,28,0]);
 const bonds=[];
 for(let ring=0;ring<2;ring++)for(let i=0;i<6;i++)bonds.push([ring*6+i,ring*6+(i+1)%6]);
-bonds.push([0,9],[3,12],[6,13],[13,14]);
+bonds.push([0,9],[3,12],[6,13],[13,14],[12,15]);
 const contacts = [2,7,12].map(atomIndex => {
-  const atom=atoms[atomIndex].map((v,i)=>v+anchor[i]);
+  const atom=atoms[atomIndex].map((v,i)=>v*.78+anchor[i]);
   let nearest=protein[0],distance=Infinity;
   for(const point of protein) {
     const d=Math.hypot(...point.position.map((v,i)=>v-atom[i]));
@@ -90,38 +86,38 @@ const buckets=Array.from({length:48},()=>[]);
 let displayWidth=W;
 function draw(seconds) {
   const state=stateAt(seconds),angle=state.phase*TAU;
-  const proteinAngles=[.14+.16*Math.sin(angle),-.10+.065*Math.cos(angle),-.05+.045*Math.sin(angle)];
+  const proteinAngles=[.18*Math.sin(angle),0,0];
   const proteinRotation=rotation(...proteinAngles);
-  const freeAngles=[.40+.24*Math.sin(angle+.5),.15+.15*Math.cos(angle-.6),-.18+.12*Math.sin(angle*2)];
+  const freeAngles=[.20+.12*Math.sin(angle),.08*Math.sin(angle),.38+.08*Math.sin(angle)];
   const ligandRotation=rotation(...freeAngles.map((v,i)=>mix(v,proteinAngles[i],state.travel)));
   const rotatedAnchor=proteinRotation(anchor);
-  const center=[mix(285,-215+rotatedAnchor[0],state.travel),mix(3*Math.sin(angle),rotatedAnchor[1],state.travel),mix(0,rotatedAnchor[2],state.travel)];
+  const center=[mix(295,-167+rotatedAnchor[0],state.travel),mix(9+2*Math.sin(angle),rotatedAnchor[1],state.travel),mix(0,rotatedAnchor[2],state.travel)];
   const ligand=atoms.map(point=>{
     const r=ligandRotation(point);
-    return project(r.map((v,i)=>v+center[i]));
+    return project(r.map((v,i)=>v*(1-.22*state.travel)+center[i]));
   });
   context.clearRect(0,0,W,H);
-  context.fillStyle="#101925";context.fillRect(0,0,W,H);
+  context.fillStyle="#121720";context.fillRect(0,0,W,H);
   for(const bucket of buckets)bucket.length=0;
   for(const point of protein) {
     const r=proteinRotation(point.position);
-    point.screen=project([r[0]-215,r[1],r[2]]);
-    const depth=clamp((r[2]+80)/160);
+    point.screen=project([r[0]-167,r[1],r[2]]);
+    const depth=clamp((r[2]+45)/90);
     const shade=Math.min(7,Math.floor(depth*8));
     const gold=Math.round(point.patch*state.contact*5);
-    point.size=.48+depth*.83+point.patch*state.contact*.13;
+    point.size=1.45+depth*.55;
     buckets[shade*6+gold].push(point);
   }
   for(let shade=0;shade<8;shade++)for(let gold=0;gold<6;gold++) {
     const bucket=buckets[shade*6+gold];if(!bucket.length)continue;
     const t=gold/5;
-    const rgb=[mix(69,246,t),mix(207,199,t),mix(192,116,t)];
-    const opacity=.19+shade/7*.67;
+    const rgb=[mix(88,250,t),mix(207,201,t),mix(178,116,t)];
+    const opacity=.35+shade/7*.56;
     context.fillStyle=`rgba(${rgb.map(Math.round).join(",")},${opacity})`;
     context.beginPath();
     for(const point of bucket) {
       const [x,y]=point.screen;
-      context.moveTo(x+point.size,y);context.arc(x,y,point.size,0,TAU);
+      context.rect(Math.round(x),Math.round(y),point.size,1.25+(point.size-1.45)*.45);
     }
     context.fill();
   }
@@ -137,34 +133,49 @@ function draw(seconds) {
   context.lineWidth=.85;
   for(const [a,b] of bonds) {
     const depth=clamp(((ligand[a][2]+ligand[b][2])/2+30)/70);
-    context.strokeStyle=`rgba(234,187,107,${.36+depth*.35})`;
+    context.strokeStyle=`rgba(240,194,112,${.52+depth*.28})`;
     context.beginPath();context.moveTo(ligand[a][0],ligand[a][1]);context.lineTo(ligand[b][0],ligand[b][1]);context.stroke();
   }
-  for(const [x,y,z] of [...ligand].sort((a,b)=>a[2]-b[2])) {
-    const depth=clamp((z+30)/70),size=1.65+depth*.85;
-    context.fillStyle=`rgba(250,207,131,${.65+depth*.33})`;
+  for(const [index,[x,y,z]] of ligand.entries()) {
+    const depth=clamp((z+30)/70),size=1.15+depth*.45;
+    context.fillStyle=index===15?"#63dec3":`rgba(250,201,116,${.75+depth*.23})`;
     context.beginPath();context.arc(x,y,size,0,TAU);context.fill();
     context.fillStyle=`rgba(255,239,196,${depth*.75})`;
     context.beginPath();context.arc(x-.45,y-.5,size*.36,0,TAU);context.fill();
   }
   if(state.pulse>.001) {
-    const p=proteinRotation(anchor),[x,y]=project([p[0]-215,p[1],p[2]]);
+    const p=proteinRotation(anchor),[x,y]=project([p[0]-167,p[1],p[2]]);
     const glow=context.createRadialGradient(x,y,0,x,y,35);
     glow.addColorStop(0,`rgba(255,222,154,${state.pulse*.22})`);
     glow.addColorStop(.32,`rgba(247,191,97,${state.pulse*.10})`);
     glow.addColorStop(1,"rgba(247,191,97,0)");
     context.fillStyle=glow;context.fillRect(x-35,y-35,70,70);
   }
-  const textSize=Math.max(10.5,7.5*W/displayWidth);
-  context.font=`500 ${textSize}px ${font}`;context.textBaseline="middle";
-  context.textAlign="left";context.fillStyle="#e7c68c";
-  context.fillText("MOLECULAR BINDING",24,25);
-  context.font=`${textSize*.92}px ${font}`;
-  context.fillStyle="#6caaa6";context.fillText("PROTEIN",24,H-20);
-  context.textAlign="right";context.fillStyle="#bba16f";context.fillText("LIGAND",W-24,H-20);
-  context.textAlign="center";context.fillStyle=state.contact>.5?"#c6ad7b":"#65798c";
-  context.fillText(state.label,W/2,H-20);
-  context.strokeStyle="#2c3c4d";context.lineWidth=1;context.strokeRect(.5,.5,W-1,H-1);
+  const textSize=Math.max(12,7.5*W/displayWidth);
+  const footerY=Math.min(249,H-textSize*.58-2);
+  context.strokeStyle="#333d48";context.lineWidth=1;
+  context.beginPath();context.roundRect(3.5,16.5,1089,230,4);context.stroke();
+  context.fillStyle="#121720";context.fillRect(18,8,169,19);context.fillRect(18,239,483,19);
+  context.font=`${textSize}px ${font}`;context.textBaseline="middle";context.textAlign="left";
+  context.fillStyle="#fac974";context.fillText("MOLECULAR ATLAS",25,20);
+  context.fillStyle="#59e2ce";context.fillText("PROTEIN",26,42);
+  context.fillStyle="#fac974";context.fillText("LIGAND",808,42);
+  context.strokeStyle="#344b54";context.lineWidth=.8;
+  for(const x of [26,1071])for(const y of [67,217]) {
+    context.beginPath();context.moveTo(x-3,y);context.lineTo(x+3,y);
+    context.moveTo(x,y-3);context.lineTo(x,y+3);context.stroke();
+  }
+  context.fillStyle="rgba(77,147,135,.18)";
+  for(let i=0;i<26;i++)context.fillRect(500+i*10,125+Math.sin(i*.28+angle)*3,.7,.7);
+  context.font=`${Math.max(9.5,textSize*.79)}px ${font}`;
+  context.fillStyle=state.contact>.5?"#fac974":"#637c87";
+  const status={EXPLORING:"IDLE / ROTATING",APPROACH:"APPROACH / POCKET SEARCH",BOUND:"BOUND / CONTACT PULSE",RELEASE:"RELEASE / RETURN"};
+  context.fillText(status[state.label],700,212);
+  context.font=`${textSize*.94}px ${font}`;context.fillStyle="#8397a5";
+  context.fillText("PROTEIN + LIGAND  /  CONCEPT ANIMATION",26,footerY);
+  context.font=`${Math.max(9,textSize*.75)}px ${font}`;
+  context.fillText("LOOP 08s",964,footerY);
+
 }
 let elapsed=reducedMotion.matches?4.3:0;
 let paused=reducedMotion.matches,frameId=0,lastTimestamp=null;

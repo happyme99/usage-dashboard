@@ -42,7 +42,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-The molecular binding animation appears below the GPUs: `usage` draws a terminal adaptation when space is available, while `usage --web` embeds the Canvas banner. Both use an eight-second approach, binding, pulse, and release loop. The VS Code sidebar opened with `d` omits the animation. Quota and GPU rows always take priority in the terminal.
+The reference-style Molecular Atlas animation (a vertical teal dot ribbon and a gold ligand) appears below the GPUs: `usage` draws a terminal adaptation when space is available, while `usage --web` embeds the Canvas banner. Both use an eight-second approach, binding, pulse, and release loop. The VS Code sidebar opened with `d` omits the animation. Quota and GPU rows always take priority in the terminal.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 
@@ -62,7 +62,7 @@ NVML runs in a persistent worker with a 6-second timeout. Session logs are read 
 
 ## Canvas banner
 
-Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free concept keeps a **1104 × 258** aspect ratio and loops through approach, binding, two subtle contact pulses, and release in **8 seconds**. It uses simplified geometry, supports pause and reduced motion, and stops rendering while its tab is hidden.
+Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free concept keeps a **1104 × 258** aspect ratio and loops through approach, binding, two subtle contact pulses, and release in **8 seconds**. It uses a vertical, twisted teal dot column, a gold ring-shaped ligand, and a thin scientific instrument frame. Playback supports pause and reduced motion and stops rendering while its tab is hidden.
 
 ![Molecular binding banner](docs/molecular-banner-preview.png)
 
