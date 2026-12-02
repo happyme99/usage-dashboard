@@ -1,6 +1,10 @@
-#!/usr/bin/env python3
-"""Launch the dashboard from a source checkout."""
-from usage_dashboard.cli import main
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+#!/bin/sh
+set -eu
+project_dir=$(dirname "$(readlink -f "$0")")
+binary="$project_dir/target/release/usage"
+if [ ! -x "$binary" ]; then
+    cargo_bin=$(command -v cargo || true)
+    if [ -z "$cargo_bin" ]; then cargo_bin="$HOME/.cargo/bin/cargo"; fi
+    "$cargo_bin" build --release --locked --manifest-path "$project_dir/Cargo.toml" >&2
+fi
+exec "$binary" "$@"
