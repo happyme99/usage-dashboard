@@ -42,7 +42,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-The reference-style Molecular Atlas animation (a vertical teal dot ribbon and a gold ligand) appears below the GPUs: `usage` draws a terminal adaptation when space is available, while `usage --web` embeds the Canvas banner. Both use an eight-second approach, binding, pulse, and release loop. The VS Code sidebar opened with `d` omits the animation. Quota and GPU rows always take priority in the terminal.
+The reference-style Molecular Atlas animation (a vertical teal dot ribbon and a gold ligand) appears below the GPUs: `usage` draws a terminal adaptation with surface lighting, perspective, and separate front/rear layers, while `usage --web` embeds the Canvas banner. Both use an eight-second approach, binding, pulse, and release loop. The VS Code sidebar opened with `d` omits the animation. The terminal keeps quota and GPU rows first, then reserves at least 15 rows for the detailed animation on normal-sized screens. Scroll down with the wheel or arrow keys to see the complete banner in a shorter terminal. See the [native terminal preview](docs/terminal-molecular-preview.png).
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 

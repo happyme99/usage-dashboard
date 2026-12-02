@@ -13,6 +13,7 @@ use crossterm::event::{
 use data::{Api, Collector, Provider};
 use ratatui::{
     backend::CrosstermBackend,
+    buffer::Buffer,
     style::{Color, Style},
     text::Line,
     widgets::Paragraph,
@@ -255,6 +256,7 @@ fn interactive(
     let mut last_content = last_draw;
     let started = Instant::now();
     let mut body = None;
+    let mut artwork = Buffer::empty(ratatui::layout::Rect::default());
     let mut animated = false;
     let mut dirty = true;
     loop {
@@ -281,7 +283,7 @@ fn interactive(
             dirty = true;
         }
         let draw_interval = if animated {
-            Duration::from_millis(125)
+            Duration::from_millis(80)
         } else {
             Duration::from_secs(1)
         };
@@ -290,28 +292,51 @@ fn interactive(
                 let area = frame.area();
                 let body = body.as_ref().expect("dashboard initialized");
                 let height = area.height.saturating_sub(1);
-                offset = offset.min(body.area.height.saturating_sub(height));
-                for y in 0..height.min(body.area.height) {
+                let art_top = body.area.height.saturating_add(1);
+                let spare = height.saturating_sub(art_top);
+                let art_height = if area.width >= 68 && area.height >= 30 {
+                    spare.clamp(15, 20)
+                } else if spare >= 7 && area.width >= 40 {
+                    spare.min(20)
+                } else {
+                    0
+                };
+                let total = if art_height > 0 {
+                    art_top + art_height
+                } else {
+                    body.area.height
+                };
+                offset = offset.min(total.saturating_sub(height));
+                for y in 0..height.min(body.area.height.saturating_sub(offset)) {
                     for x in 0..area.width.min(body.area.width) {
                         frame.buffer_mut()[(x, y)] = body[(x, y + offset)].clone();
                     }
                 }
-                let top = body.area.height.saturating_sub(offset).saturating_add(1);
-                let spare = height.saturating_sub(top);
-                animated = spare >= 7 && area.width >= 40;
+                animated = art_height > 0 && offset.saturating_add(height) > art_top;
                 if animated {
-                    discovery::render(
-                        ratatui::layout::Rect::new(0, top, area.width, spare.min(18)),
-                        frame.buffer_mut(),
-                        started.elapsed().as_secs_f64(),
-                    );
+                    artwork.resize(ratatui::layout::Rect::new(0, 0, area.width, art_height));
+                    artwork.reset();
+                    discovery::render(artwork.area, &mut artwork, started.elapsed().as_secs_f64());
+                    for y in 0..height {
+                        let row = (y + offset).checked_sub(art_top);
+                        if let Some(row) = row.filter(|row| *row < art_height) {
+                            for x in 0..area.width {
+                                frame.buffer_mut()[(x, y)] = artwork[(x, row)].clone();
+                            }
+                        }
+                    }
                 }
-                let keys = if area.width < 70 {
+                let keys = if area.width < 90 {
                     "q Quit  r m t  d Sidebar"
                 } else {
                     "q Quit   r Refresh   m Used/Left   t Tokens   d Sidebar"
                 };
-                let footer = format!("{keys}  Wheel/↑↓ Scroll");
+                let more = if area.width >= 90 && offset + height < total {
+                    "  ↓ Detail"
+                } else {
+                    ""
+                };
+                let footer = format!("{keys}  Wheel/↑↓ Scroll{more}");
                 frame.render_widget(
                     Paragraph::new(Line::from(footer)).style(Style::default().fg(Color::Gray)),
                     ratatui::layout::Rect::new(0, area.height.saturating_sub(1), area.width, 1),
