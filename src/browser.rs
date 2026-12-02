@@ -128,9 +128,7 @@ pub fn launch(args: &Args) -> io::Result<()> {
     if args.offline {
         command.arg("--offline");
     }
-    if args.remaining {
-        command.arg("--left");
-    }
+    command.arg(format!("--remaining={}", args.remaining));
     command.process_group(0);
     let mut child = command
         .stdin(Stdio::null())

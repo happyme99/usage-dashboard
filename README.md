@@ -40,11 +40,13 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 | Mouse wheel, arrows | Scroll the terminal dashboard |
 | `q` | Quit the terminal dashboard |
 
+The default quota mode is **Left** (remaining). Press `m` to switch to Used.
+
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default. Usage APIs refresh about every 60 seconds.
 
 ```sh
 usage --vscode         # Show monitor beside the work terminal
-usage --left           # Remaining quota
+usage --remaining=false # Start with used quota
 usage -i 5             # Refresh every 5 seconds
 usage --once           # Print one snapshot
 usage --offline        # Skip usage API requests

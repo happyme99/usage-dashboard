@@ -2,7 +2,7 @@
   "name": "usage-dashboard",
   "displayName": "Usage Dashboard",
   "description": "Claude, Codex, and GPU usage beside your terminal.",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publisher": "happyme99",
   "engines": {"vscode": "^1.106.0"},
   "categories": ["Other"],

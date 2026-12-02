@@ -38,7 +38,8 @@ pub struct Args {
     json: bool,
     #[arg(long)]
     offline: bool,
-    #[arg(long, alias = "left")]
+    #[arg(long, alias = "left", default_value_t = true, action = clap::ArgAction::Set,
+        num_args = 0..=1, default_missing_value = "true")]
     remaining: bool,
     #[arg(short='w',long,default_value="5h",value_parser=["5h","24h","7d"])]
     window: String,

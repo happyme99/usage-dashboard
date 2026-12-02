@@ -457,17 +457,23 @@ mod tests {
         });
         let gpu = json!({"gpus":[{"index":0,"name":"NVIDIA Test","memory.used":1024,
             "memory.total":2048,"utilization.gpu":42,"temperature.gpu":60,"users":{}}]});
-        for width in [40, 55, 80, 120] {
-            let args = crate::Args::parse_from(["usage"]);
-            let buffer = super::content(&[provider.clone()], &gpu, "", width, 0, &args);
-            let text = buffer
-                .content
-                .iter()
-                .map(|c| c.symbol())
-                .collect::<String>();
-            assert!(text.contains("42.0%"));
-            assert!(text.contains("12/03 (Thu) 03:15 KST"));
-            assert!(text.contains("1.0/2.0"));
+        for (arguments, expected) in [
+            (vec!["usage"], "58.0%"),
+            (vec!["usage", "--left"], "58.0%"),
+            (vec!["usage", "--remaining=false"], "42.0%"),
+        ] {
+            let args = crate::Args::parse_from(arguments);
+            for width in [40, 55, 80, 120] {
+                let buffer = super::content(&[provider.clone()], &gpu, "", width, 0, &args);
+                let text = buffer
+                    .content
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>();
+                assert!(text.contains(expected));
+                assert!(text.contains("12/03 (Thu) 03:15 KST"));
+                assert!(text.contains("1.0/2.0"));
+            }
         }
     }
     #[test]

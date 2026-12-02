@@ -20,9 +20,12 @@ test("sidebar serves live data through webview messaging and keeps terminal focu
   };
   vm.runInNewContext("(function(require,module){" + source + "\n})", {URLSearchParams,URL,setTimeout,clearTimeout,Buffer})(name => name === "vscode" ? mockVscode : require(name), module);
   const {Monitor, parseOptions} = module.exports;
+  assert.equal(parseOptions({}).remaining, true);
+  assert.equal(parseOptions({remaining:false}).remaining, false);
   assert.equal(parseOptions({interval:"bad",window:"bad"}).interval, 2);
   assert.equal(parseOptions({window:"24h",remaining:true}).remaining, true);
   const monitor = new Monitor({appendLine() {}});
+  assert.equal(monitor.options.remaining, true);
   const messages = [];
   let handler;
   const view = {
@@ -55,6 +58,9 @@ test("sidebar serves live data through webview messaging and keeps terminal focu
     else assert.equal(typeof result.json.gpu_error,"string");
     assert.equal(result.json.window,"24h");
     assert.equal(result.json.remaining,true);
+    await monitor.open({...monitor.options, remaining:false});
+    await handler({type:"usage-request",id:4,route:"snapshot"});
+    assert.equal(messages.at(-1).json.remaining,false);
     const previous = messages.length;
     await handler({type:"usage-request",id:2,route:"__proto__"});
     assert.equal(messages.length,previous);

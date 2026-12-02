@@ -15,7 +15,7 @@ function parseOptions(value) {
   return {
     interval: Number.isFinite(interval) && interval >= 0.5 ? interval : 2,
     window: ["5h", "24h", "7d"].includes(value.window) ? value.window : "5h",
-    remaining: value.remaining === true,
+    remaining: value.remaining !== false,
     offline: value.offline === true,
   };
 }
@@ -64,7 +64,7 @@ function registerBridge(context, monitor, output) {
 class Monitor {
   constructor(output) {
     this.output = output;
-    this.options = {interval: 2, window: "5h", remaining: false, offline: false};
+    this.options = parseOptions({});
     this.child = null;
     this.view = null;
     this.starting = null;
@@ -85,7 +85,7 @@ class Monitor {
       const configured = vscode.workspace.getConfiguration("usageDashboard").get("executable", "~/.local/bin/usage");
       const executable = configured.replace(/^~(?=\/|$)/, homedir());
       const args = ["--serve", "-i", String(this.options.interval), "-w", this.options.window];
-      if (this.options.remaining) args.push("--left");
+      args.push("--remaining=" + this.options.remaining);
       if (this.options.offline) args.push("--offline");
       const child = spawn(executable, args, {stdio: ["ignore", "pipe", "ignore"]});
       this.child = child;
