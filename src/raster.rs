@@ -1,6 +1,6 @@
 pub const WIDTH: usize = 1104;
 pub const HEIGHT: usize = 258;
-pub const BACK: [u8; 3] = [18, 23, 32];
+pub const BACK: [u8; 3] = crate::ui::PANEL_RGB;
 
 pub struct Raster {
     pub pixels: Vec<u8>,
@@ -69,23 +69,6 @@ impl Raster {
             }
         }
     }
-    pub fn text(&mut self, x: usize, y: usize, text: &str, color: [u8; 3]) {
-        const FONT: &[u8; 96 * 8 * 14] = include_bytes!("../assets/mono-8x14.bin");
-        for (column, ch) in text.bytes().enumerate() {
-            let Some(glyph) = ch.checked_sub(32).filter(|ch| *ch < 96) else {
-                continue;
-            };
-            for dy in 0..14 {
-                for dx in 0..8 {
-                    let (px, py) = (x + column * 8 + dx, y + dy);
-                    let alpha = FONT[glyph as usize * 112 + dy * 8 + dx];
-                    if px < WIDTH && py < HEIGHT && alpha > 0 {
-                        self.blend(px, py, color, alpha as f64 / 255.0);
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -110,7 +93,6 @@ mod tests {
         for i in 0..8 {
             assert!(image.pixels[(i * WIDTH + i) * 3] > BACK[0]);
         }
-        image.text(WIDTH - 4, HEIGHT - 2, "CLIPPED", [255; 3]);
         image.clear();
         assert!(image
             .pixels

@@ -261,6 +261,7 @@ fn interactive(
     let mut body = Buffer::empty(ratatui::layout::Rect::default());
     let mut artwork = Buffer::empty(ratatui::layout::Rect::default());
     let mut animated = false;
+    let mut image_layout = None;
     let mut dirty = true;
     loop {
         for update in workers.rx.try_iter() {
@@ -293,6 +294,14 @@ fn interactive(
             Duration::from_secs(1)
         };
         if dirty || last_draw.elapsed() >= draw_interval {
+            let layout = (terminal.size()?, offset, body.area.height);
+            if image_layout.is_some_and(|previous| previous != layout) {
+                if let Some(graphics) = &mut graphics {
+                    graphics.clear()?;
+                    // Erase stale image tiles before text is repainted or the plot moves.
+                    terminal.clear()?;
+                }
+            }
             let mut image_placement = None;
             terminal.draw(|frame| {
                 let area = frame.area();
@@ -307,7 +316,7 @@ fn interactive(
                     0
                 };
                 let art_height = if graphics.is_some() && art_height > 0 {
-                    graphics::height(area.width)
+                    graphics::height(area.width.saturating_sub(2)).saturating_add(3)
                 } else {
                     art_height
                 };
@@ -327,31 +336,39 @@ fn interactive(
                     let top = art_top.saturating_sub(offset);
                     let skip_rows = offset.saturating_sub(art_top);
                     let rows = (art_height - skip_rows).min(height - top);
-                    let visible = ratatui::layout::Rect::new(0, top, area.width, rows);
+                    artwork.resize(ratatui::layout::Rect::new(0, 0, area.width, art_height));
+                    artwork.reset();
+                    let elapsed = started.elapsed().as_secs_f64();
                     if graphics.is_some() {
-                        frame.render_widget(
-                            ratatui::widgets::Block::default()
-                                .style(Style::default().bg(Color::Rgb(18, 23, 32))),
-                            visible,
+                        let scene = discovery::panel(artwork.area, &mut artwork, elapsed);
+                        let scene = ratatui::layout::Rect::new(
+                            scene.x,
+                            art_top.saturating_add(scene.y),
+                            scene.width,
+                            scene.height,
                         );
-                        image_placement = Some(graphics::Placement {
-                            area: visible,
-                            skip_rows,
-                            total_rows: art_height,
-                        });
+                        let visible = scene.intersection(ratatui::layout::Rect::new(
+                            0, offset, area.width, height,
+                        ));
+                        animated = !visible.is_empty();
+                        if animated {
+                            image_placement = Some(graphics::Placement {
+                                area: ratatui::layout::Rect::new(
+                                    visible.x,
+                                    visible.y - offset,
+                                    visible.width,
+                                    visible.height,
+                                ),
+                                skip_rows: visible.y - scene.y,
+                                total_rows: scene.height,
+                            });
+                        }
                     } else {
-                        artwork.resize(ratatui::layout::Rect::new(0, 0, area.width, art_height));
-                        artwork.reset();
-                        discovery::render(
-                            artwork.area,
-                            &mut artwork,
-                            started.elapsed().as_secs_f64(),
-                        );
-                        for y in 0..rows {
-                            for x in 0..area.width {
-                                frame.buffer_mut()[(x, top + y)] =
-                                    artwork[(x, skip_rows + y)].clone();
-                            }
+                        discovery::render(artwork.area, &mut artwork, elapsed);
+                    }
+                    for y in 0..rows {
+                        for x in 0..area.width {
+                            frame.buffer_mut()[(x, top + y)] = artwork[(x, skip_rows + y)].clone();
                         }
                     }
                 }
@@ -383,6 +400,7 @@ fn interactive(
                     graphics.clear()?;
                 }
             }
+            image_layout = Some((layout.0, offset, layout.2));
             dirty = false;
             last_draw = Instant::now();
         }
@@ -423,6 +441,9 @@ fn interactive(
                 _ => continue,
             },
             Event::Resize(_, _) => {
+                if let Some(graphics) = &mut graphics {
+                    graphics.clear()?;
+                }
                 terminal.autoresize()?;
                 terminal.clear()?;
             }

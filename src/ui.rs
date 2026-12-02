@@ -10,10 +10,11 @@ use ratatui::{
 use serde_json::Value;
 
 const TEXT: Color = Color::Rgb(228, 234, 243);
-const MUTED: Color = Color::Rgb(147, 159, 178);
+pub const MUTED: Color = Color::Rgb(147, 159, 178);
 const EDGE: Color = Color::Rgb(54, 65, 82);
-const BACK: Color = Color::Rgb(22, 28, 38);
-const GPU: Color = Color::Rgb(103, 221, 193);
+pub const PANEL_RGB: [u8; 3] = [22, 28, 38];
+pub const BACK: Color = Color::Rgb(PANEL_RGB[0], PANEL_RGB[1], PANEL_RGB[2]);
+pub const GPU: Color = Color::Rgb(103, 221, 193);
 fn accent(index: usize) -> Color {
     if index == 0 {
         Color::Rgb(244, 167, 137)
@@ -21,7 +22,7 @@ fn accent(index: usize) -> Color {
         Color::Rgb(168, 190, 255)
     }
 }
-fn bold(color: Color) -> Style {
+pub fn bold(color: Color) -> Style {
     Style::default().fg(color).add_modifier(Modifier::BOLD)
 }
 pub fn kst(timestamp: f64, format: &str) -> String {
@@ -153,7 +154,11 @@ fn panel(
     buffer: &mut Buffer,
     padding: u16,
 ) {
-    let block = Block::default()
+    let block = panel_block(title, note).padding(ratatui::widgets::Padding::horizontal(padding));
+    Paragraph::new(lines).block(block).render(area, buffer);
+}
+pub fn panel_block(title: Line<'static>, note: &str) -> Block<'static> {
+    Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(EDGE))
@@ -167,8 +172,6 @@ fn panel(
             },
             MUTED,
         ))
-        .padding(ratatui::widgets::Padding::horizontal(padding));
-    Paragraph::new(lines).block(block).render(area, buffer);
 }
 pub fn content(
     providers: &[Provider],

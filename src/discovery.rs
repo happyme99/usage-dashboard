@@ -1,11 +1,12 @@
+use crate::ui;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::Color,
     text::Line,
     widgets::{
         canvas::{Canvas, Circle, Line as Bond, Points},
-        Block, BorderType, Borders, Widget,
+        Widget,
     },
 };
 use std::sync::OnceLock;
@@ -13,7 +14,7 @@ use std::sync::OnceLock;
 type Point = [f64; 3];
 const H: f64 = 258.0;
 const ANCHOR: Point = [81.0, 5.0, 7.0];
-const BACK: Color = Color::Rgb(18, 23, 32);
+const BACK: Color = ui::BACK;
 const GOLD: Color = Color::Rgb(250, 201, 116);
 const TEAL: [f64; 3] = [88.0, 207.0, 178.0];
 struct Scene {
@@ -256,36 +257,6 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
     } = pose(elapsed);
     image.clear();
     let gold = [250, 201, 116];
-    let border = [51, 61, 72];
-    for (a, b) in [
-        ([4.5, 17.5, 200.0], [18.5, 17.5, 200.0]),
-        ([168.5, 17.5, 200.0], [1099.5, 17.5, 200.0]),
-        ([4.5, 17.5, 200.0], [4.5, 246.5, 200.0]),
-        ([1099.5, 17.5, 200.0], [1099.5, 246.5, 200.0]),
-        ([4.5, 246.5, 200.0], [18.5, 246.5, 200.0]),
-        ([324.5, 246.5, 200.0], [988.5, 246.5, 200.0]),
-        ([1064.5, 246.5, 200.0], [1099.5, 246.5, 200.0]),
-    ] {
-        image.line(a, b, 0.5, border, 1.0);
-    }
-    for x in [26.0, 1071.0] {
-        for y in [67.0, 217.0] {
-            image.line(
-                [x - 3.0, y, 200.0],
-                [x + 3.0, y, 200.0],
-                0.25,
-                [52, 75, 84],
-                0.8,
-            );
-            image.line(
-                [x, y - 3.0, 200.0],
-                [x, y + 3.0, 200.0],
-                0.25,
-                [52, 75, 84],
-                0.8,
-            );
-        }
-    }
     for i in 0..26 {
         image.dot(
             [
@@ -354,33 +325,37 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
             state.pulse,
         );
     }
-    // Frame gaps keep the caption integrated with the terminal background.
-    image.text(24, 5, "MOLECULAR BINDING", gold);
-    image.text(26, 31, "PROTEIN", [89, 226, 206]);
-    image.text(808, 31, "MOLECULE", gold);
-    image.text(
-        26,
-        240,
-        "PROTEIN + MOLECULE / LIVE SIMULATION",
-        [131, 151, 165],
-    );
-    image.text(1000, 240, "LIVE 3D", [99, 124, 135]);
-    image.text(
-        700,
-        201,
-        match state.label {
-            "EXPLORING" => "IDLE / ROTATING",
-            "APPROACH" => "APPROACH / POCKET SEARCH",
-            "BOUND" => "BOUND / CONTACT PULSE",
-            _ => "RELEASE / RETURN",
-        },
-        if state.contact > 0.5 {
-            gold
-        } else {
-            [99, 124, 135]
-        },
-    );
 }
+pub fn panel(area: Rect, buffer: &mut Buffer, elapsed: f64) -> Rect {
+    let status = match state(elapsed).label {
+        "EXPLORING" => "Rotating",
+        "APPROACH" => "Approaching",
+        "BOUND" => "Bound",
+        _ => "Releasing",
+    };
+    let block = ui::panel_block(
+        Line::styled("─ Molecular Binding ", ui::bold(ui::GPU)),
+        &format!("Live 3D · {status}"),
+    );
+    let inner = block.inner(area);
+    block.render(area, buffer);
+    if !inner.is_empty() {
+        buffer.set_string(inner.x + 2, inner.y, "Protein", ui::MUTED);
+        buffer.set_string(
+            inner.x + inner.width * 3 / 4,
+            inner.y,
+            "Molecule",
+            ui::MUTED,
+        );
+    }
+    Rect::new(
+        inner.x,
+        inner.y.saturating_add(1),
+        inner.width,
+        inner.height.saturating_sub(1),
+    )
+}
+
 pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
     if area.width < 40 || area.height < 7 {
         return;
@@ -396,52 +371,15 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
     } = pose(elapsed);
     let mut order: Vec<_> = (0..protein.len()).collect();
     order.sort_unstable_by(|a, b| protein[*a][2].total_cmp(&protein[*b][2]));
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(54, 65, 82)))
-        .style(Style::default().bg(BACK))
-        .title(Line::styled(
-            "─ MOLECULAR BINDING ",
-            Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
-        ))
-        .title_bottom(Line::styled(
-            format!("─ PROTEIN + MOLECULE / {} / LIVE 3D ", state.label),
-            Color::Rgb(147, 159, 178),
-        ));
-    let inner = block.inner(area);
+    let inner = panel(area, buffer, elapsed);
     let span = (inner.width as f64 / (2.0 * inner.height as f64) * 224.0).max(640.0);
     let left = 615.0 - span / 2.0;
     let vertical = span * inner.height as f64 / inner.width as f64;
     Canvas::default()
-        .block(block)
         .background_color(BACK)
         .x_bounds([left, left + span])
         .y_bounds([H - 133.0 - vertical, H - 133.0 + vertical])
         .paint(|context| {
-            if area.width >= 80 {
-                context.print(
-                    left + 12.0,
-                    H - 42.0,
-                    ratatui::text::Span::styled("PROTEIN", Color::Rgb(89, 226, 206)),
-                );
-                context.print(
-                    808.0,
-                    H - 42.0,
-                    ratatui::text::Span::styled("MOLECULE", GOLD),
-                );
-                let label = match state.label {
-                    "EXPLORING" => "IDLE / ROTATING",
-                    "APPROACH" => "APPROACH / POCKET SEARCH",
-                    "BOUND" => "BOUND / CONTACT PULSE",
-                    _ => "RELEASE / RETURN",
-                };
-                context.print(
-                    700.0,
-                    H - 212.0,
-                    ratatui::text::Span::styled(label, Color::Rgb(99, 124, 135)),
-                );
-            }
             for i in 0..26 {
                 context.draw(&Points {
                     coords: &[(
@@ -527,13 +465,44 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
                 });
             }
         })
-        .render(area, buffer);
+        .render(inner, buffer);
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn reference_teal_stays_visible_and_border_and_gold_keep_their_palette() {
+    fn molecular_card_uses_the_same_native_heading_and_palette_as_gpus() {
+        use clap::Parser;
+        let args = crate::Args::parse_from(["usage", "--offline"]);
+        let dashboard = ui::content(&[], &serde_json::Value::Null, "", 122, 0, &args);
+        let gpu_y = (0..dashboard.area.height)
+            .find(|&y| {
+                (0..122)
+                    .map(|x| dashboard[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains("GPUs")
+            })
+            .unwrap();
+        let mut card = Buffer::empty(Rect::new(0, 0, 122, 17));
+        let plot = panel(card.area, &mut card, 0.0);
+        assert_eq!(card[(3, 0)].fg, dashboard[(3, gpu_y)].fg);
+        assert_eq!(card[(3, 0)].modifier, dashboard[(3, gpu_y)].modifier);
+        assert_eq!(card[(0, 1)].fg, dashboard[(0, gpu_y + 1)].fg);
+        assert_eq!(card[(0, 1)].bg, dashboard[(0, gpu_y + 1)].bg);
+        assert_eq!(card[(3, 1)].fg, ui::MUTED);
+        assert_eq!(plot, Rect::new(1, 2, 120, 14));
+        let text = (0..122).map(|x| card[(x, 0)].symbol()).collect::<String>();
+        assert!(text.contains("Molecular Binding"));
+        let mut image = crate::raster::Raster::new();
+        render_pixels(&mut image, 0.0);
+        assert!(image.pixels[..crate::raster::WIDTH * 24 * 3]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|rgb| *rgb == ui::PANEL_RGB));
+    }
+    #[test]
+    fn reference_teal_stays_visible_and_gold_keeps_its_palette() {
         let mut image = crate::raster::Raster::new();
         render_pixels(&mut image, 0.0);
         let mut greens = Vec::new();
@@ -552,11 +521,6 @@ mod tests {
             greens[greens.len() * 9 / 10] >= 165,
             "teal cores must not disappear into the dark background"
         );
-        let border = &image.pixels[(17 * crate::raster::WIDTH + 500) * 3..][..3];
-        assert!(border
-            .iter()
-            .zip([51, 61, 72])
-            .all(|(&actual, expected)| actual.abs_diff(expected) <= 4));
         assert!(image.pixels.as_chunks::<3>().0.contains(&[250, 201, 116]));
     }
     #[test]
