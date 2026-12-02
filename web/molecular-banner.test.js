@@ -64,3 +64,13 @@ test("reference layout uses a tall twisted dot column and atlas labels",()=>{
   assert.ok(app.texts.some(([label,x,y])=>label==="PROTEIN"&&x===26&&y===42));
   assert.ok(app.texts.some(([label,x,y])=>label==="LIGAND"&&x===808&&y===42));
 });
+
+test("live rotation continues after one binding cycle and uses depth lighting",()=>{
+  const app=setup();
+  assert.equal(app.run("protein.every(p=>Math.abs(Math.hypot(...p.normal)-1)<1e-10)"),true);
+  app.run("draw(.12345)");
+  const first=app.run("JSON.stringify(protein.map(p=>p.screen))");
+  app.run("draw(8.12345)");
+  assert.notEqual(app.run("JSON.stringify(protein.map(p=>p.screen))"),first);
+  assert.ok(app.texts.some(([label])=>label==="LIVE 3D"));
+});

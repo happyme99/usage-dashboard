@@ -1,13 +1,15 @@
-# Terminal pixel animation
+# Live molecular rendering
 
-`molecular-atlas.gif` is the 1104 × 258 reference animation supplied for this project: 120 frames over eight seconds.
+`molecular-atlas.gif` is the original 1104 × 258 design reference supplied for this project. It is kept for comparison and is **not embedded or played by the application**.
 
-`molecular-atlas.frames` stores the same fully composited frames as lossless, base64-encoded PNGs, preceded by their durations in milliseconds. Its first line identifies the format and source dimensions. The runtime streams these pre-encoded frames through the Kitty graphics protocol. It needs no Python, browser process, image decoder, or additional Rust dependency.
+Rust calculates the 3D scene at the current timestamp and draws a 1104 × 258 RGB image, including antialiasing, a depth buffer, surface lighting, thin bonds, and contact pulses. The Kitty graphics transport sends zlib-compressed RGB pixels. Two alternating image IDs keep image memory bounded and are deleted on exit. Unsupported terminals use the same procedural geometry on a Braille grid.
 
-To regenerate the frame pack with Python and Pillow installed:
+`mono-8x14.bin` is a static 96-glyph, 8 × 14 alpha atlas rendered from DejaVu Sans Mono 12px for the small instrument labels. Its license is in `font-LICENSE.txt`. To regenerate it with Python, Pillow, and the DejaVu fonts installed:
 
 ```sh
-python3 scripts/build-terminal-frames.py
+python3 scripts/build-font.py
 ```
 
-The generator asserts that conversion changed no RGB pixels and preserves the original frame timings. The terminal uses two alternating image IDs, deleting the previous image after replacement and both on exit, so the client does not retain an entire decoded animation.
+No Python, browser process, video decoder, prerecorded animation frames, or installed system font is needed at runtime.
+
+Live rasterization and RGB transport use more CPU and SSH bandwidth than replaying pre-encoded frames. Rendering runs only while the scene is visible and targets 30 FPS; actual frame rate depends on the CPU, terminal, and connection.

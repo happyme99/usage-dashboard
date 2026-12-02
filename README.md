@@ -42,7 +42,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-The Molecular Atlas animation appears below the GPUs. In [VS Code 1.110+](https://code.visualstudio.com/updates/v1_110/#kitty-graphics-protocol) (or another supported terminal with Kitty graphics), `usage` automatically displays the supplied 1104 × 258 animation as lossless PNG frames; the footer shows **HD**. This preserves the protein dots, thin molecular bonds, shading, and original eight-second loop. No extra runtime dependency is required. See the [pixel terminal preview](docs/terminal-hd-preview.png) and [frame provenance](assets/README.md).
+The Molecular Atlas scene appears below the GPUs. In [VS Code 1.110+](https://code.visualstudio.com/updates/v1_110/#kitty-graphics-protocol) (or another supported terminal with Kitty graphics), Rust draws a **live 1104 × 258 scene at up to 30 FPS**; the footer shows **Live HD**. Every frame is calculated from 3D points, with antialiasing, depth occlusion, surface lighting, thin ligand bonds, and contact pulses. The binding cycle takes eight seconds while rotation continues independently, without a video loop resetting. No GIF frames or video decoder are used. See the [live terminal preview](docs/terminal-hd-preview.png) and [renderer details](assets/README.md).
 
 In VS Code workspace settings, enable:
 
@@ -53,7 +53,7 @@ In VS Code workspace settings, enable:
 }
 ```
 
-After changing these settings, open a **new terminal tab** and run `usage`; an existing terminal can retain its old renderer even after restarting the command. The footer must show **HD** to display the supplied GIF. If it still shows **Dots**, save your work and run **Developer: Reload Window** from the Command Palette, then open a new terminal. Image rendering requires WebGL; unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal keeps quota and GPU rows first; scroll with the wheel or arrow keys to see the complete banner in a shorter window. `usage --web` uses the Canvas banner. The VS Code sidebar opened with `d` omits the animation.
+After changing these settings, open a **new terminal tab** and run `usage`; an existing terminal can retain its old renderer even after restarting the command. The footer must show **Live HD** for pixel rendering. If it still shows **Dots**, save your work and run **Developer: Reload Window** from the Command Palette, then open a new terminal. Image rendering requires WebGL; unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal keeps quota and GPU rows first; scroll with the wheel or arrow keys to see the complete banner in a shorter window. Rendering stops while the scene is outside the viewport. `usage --web` uses the live Canvas banner. The VS Code sidebar opened with `d` omits the animation.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 
@@ -73,7 +73,7 @@ NVML runs in a persistent worker with a 6-second timeout. Session logs are read 
 
 ## Canvas banner
 
-Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free concept keeps a **1104 × 258** aspect ratio and loops through approach, binding, two subtle contact pulses, and release in **8 seconds**. It uses a vertical, twisted teal dot column, a gold ring-shaped ligand, and a thin scientific instrument frame. Playback supports pause and reduced motion and stops rendering while its tab is hidden.
+Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free live scene keeps a **1104 × 258** aspect ratio and cycles through approach, binding, two subtle contact pulses, and release in **8 seconds**, with independent continuous rotation. It uses a vertical, twisted teal dot column, perspective, surface lighting, a gold ring-shaped ligand, and a thin scientific instrument frame. Playback supports pause and reduced motion and stops rendering while its tab is hidden.
 
 ![Molecular binding banner](docs/molecular-banner-preview.png)
 

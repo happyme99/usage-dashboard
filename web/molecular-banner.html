@@ -18,7 +18,7 @@ canvas{display:block;width:100%;height:100%}
 </head>
 <body>
 <figure class="banner" aria-label="Schematic molecular binding animation">
-<canvas id="molecule" width="1104" height="258" role="img" aria-label="A teal dotted protein rotates while a gold ligand approaches, binds, pulses gently at the contact site, and separates in an eight-second loop. This is a simplified concept illustration.">Molecular binding concept: a teal protein and a gold ligand bind and separate.</canvas>
+<canvas id="molecule" width="1104" height="258" role="img" aria-label="A teal dotted protein rotates while a gold ligand approaches, binds, pulses gently at the contact site, and separates in a live procedural scene. This is a simplified concept illustration.">Molecular binding concept: a teal protein and a gold ligand bind and separate.</canvas>
 <button class="motion" id="motion" type="button" aria-label="Pause molecular binding animation" aria-pressed="false">Pause</button>
 </figure>
 <script>
@@ -52,7 +52,8 @@ function rotation(yaw,pitch,roll) {
   };
 }
 function project([x,y,z]) {
-  return [552+x,133-y,z];
+  const perspective=900/(900-z);
+  return [552+x*perspective,133-y*perspective,z];
 }
 const protein = Array.from({length:48*30},(_,index) => {
   const row=Math.floor(index/30),column=index%30;
@@ -62,7 +63,11 @@ const protein = Array.from({length:48*30},(_,index) => {
   const angle=column*TAU/30+(y-38)*.024;
   const position=[center+radius*Math.cos(angle),133-y,radius*Math.sin(angle)*.75];
   const distance=Math.hypot(...position.map((value,i)=>value-anchor[i]));
-  return {position,patch:1-smooth((distance-24)/36),screen:[0,0,0],size:1};
+  const centerSlope=-10*TAU/140*Math.sin((y-28)*TAU/140);
+  const radiusSlope=56/225*((y-106)*Math.exp(-(((y-106)/15)**2))+(y-202)*Math.exp(-(((y-202)/15)**2)));
+  const normal=[.75*Math.cos(angle),.75*(centerSlope*Math.cos(angle)+radiusSlope),Math.sin(angle)];
+  const length=Math.hypot(...normal);
+  return {position,normal:normal.map(v=>v/length),patch:1-smooth((distance-24)/36),screen:[0,0,0],size:1};
 });
 const atoms=[];
 for(let ring=0;ring<2;ring++)for(let i=0;i<6;i++) {
@@ -85,8 +90,8 @@ const contacts = [2,7,12].map(atomIndex => {
 const buckets=Array.from({length:48},()=>[]);
 let displayWidth=W;
 function draw(seconds) {
-  const state=stateAt(seconds),angle=state.phase*TAU;
-  const proteinAngles=[.18*Math.sin(angle),0,0];
+  const state=stateAt(seconds),angle=seconds*.22;
+  const proteinAngles=[.30*Math.sin(angle),.07*Math.sin(angle+.4),.02*Math.sin(angle)];
   const proteinRotation=rotation(...proteinAngles);
   const freeAngles=[.20+.12*Math.sin(angle),.08*Math.sin(angle),.38+.08*Math.sin(angle)];
   const ligandRotation=rotation(...freeAngles.map((v,i)=>mix(v,proteinAngles[i],state.travel)));
@@ -103,21 +108,25 @@ function draw(seconds) {
     const r=proteinRotation(point.position);
     point.screen=project([r[0]-167,r[1],r[2]]);
     const depth=clamp((r[2]+45)/90);
-    const shade=Math.min(7,Math.floor(depth*8));
+    const n=proteinRotation(point.normal);
+    const diffuse=Math.max(0,-.45*n[0]+.65*n[1]+.61*n[2]);
+    const reflection=Math.max(0,-.25*n[0]+.36*n[1]+.9*n[2])**18;
+    const light=n[2]<0?.08+.08*(1+n[2]):clamp(.12+.65*diffuse+.12*depth+.28*reflection);
+    const shade=Math.min(7,Math.floor(light*8));
     const gold=Math.round(point.patch*state.contact*5);
-    point.size=1.45+depth*.55;
+    point.size=.58+depth*.48;
     buckets[shade*6+gold].push(point);
   }
   for(let shade=0;shade<8;shade++)for(let gold=0;gold<6;gold++) {
     const bucket=buckets[shade*6+gold];if(!bucket.length)continue;
     const t=gold/5;
     const rgb=[mix(88,250,t),mix(207,201,t),mix(178,116,t)];
-    const opacity=.35+shade/7*.56;
+    const opacity=.08+shade/7*.9;
     context.fillStyle=`rgba(${rgb.map(Math.round).join(",")},${opacity})`;
     context.beginPath();
     for(const point of bucket) {
       const [x,y]=point.screen;
-      context.rect(Math.round(x),Math.round(y),point.size,1.25+(point.size-1.45)*.45);
+      context.moveTo(x+point.size,y);context.arc(x,y,point.size,0,TAU);
     }
     context.fill();
   }
@@ -172,9 +181,9 @@ function draw(seconds) {
   const status={EXPLORING:"IDLE / ROTATING",APPROACH:"APPROACH / POCKET SEARCH",BOUND:"BOUND / CONTACT PULSE",RELEASE:"RELEASE / RETURN"};
   context.fillText(status[state.label],700,212);
   context.font=`${textSize*.94}px ${font}`;context.fillStyle="#8397a5";
-  context.fillText("PROTEIN + LIGAND  /  CONCEPT ANIMATION",26,footerY);
+  context.fillText("PROTEIN + LIGAND  /  LIVE SIMULATION",26,footerY);
   context.font=`${Math.max(9,textSize*.75)}px ${font}`;
-  context.fillText("LOOP 08s",964,footerY);
+  context.fillText("LIVE 3D",964,footerY);
 
 }
 let elapsed=reducedMotion.matches?4.3:0;

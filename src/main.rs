@@ -3,6 +3,7 @@ mod data;
 mod discovery;
 mod gpu;
 mod graphics;
+mod raster;
 mod ui;
 mod vscode;
 
@@ -285,7 +286,7 @@ fn interactive(
             dirty = true;
         }
         let draw_interval = if animated && graphics.is_some() {
-            Duration::from_millis(66)
+            Duration::from_millis(33)
         } else if animated {
             Duration::from_millis(80)
         } else {
@@ -305,8 +306,13 @@ fn interactive(
                 } else {
                     0
                 };
+                let art_height = if graphics.is_some() && art_height > 0 {
+                    graphics::height(area.width)
+                } else {
+                    art_height
+                };
                 let total = if art_height > 0 {
-                    art_top + art_height
+                    art_top.saturating_add(art_height)
                 } else {
                     body.area.height
                 };
@@ -359,7 +365,11 @@ fn interactive(
                 } else {
                     ""
                 };
-                let mode = if graphics.is_some() { "HD" } else { "Dots" };
+                let mode = if graphics.is_some() {
+                    "Live HD"
+                } else {
+                    "Dots"
+                };
                 let footer = format!("{keys}  {mode}  Wheel/↑↓ Scroll{more}");
                 frame.render_widget(
                     Paragraph::new(Line::from(footer)).style(Style::default().fg(Color::Gray)),

@@ -23,7 +23,6 @@ struct Scene {
 }
 #[derive(Debug, PartialEq)]
 struct State {
-    phase: f64,
     travel: f64,
     contact: f64,
     pulse: f64,
@@ -67,7 +66,6 @@ fn state(seconds: f64) -> State {
         "RELEASE"
     };
     State {
-        phase,
         travel,
         contact,
         pulse,
@@ -184,13 +182,18 @@ fn scene() -> &'static Scene {
         }
     })
 }
-pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
-    if area.width < 40 || area.height < 7 {
-        return;
-    }
+struct Pose {
+    state: State,
+    angle: f64,
+    anchor: Point,
+    protein: Vec<Point>,
+    ligand: Vec<Point>,
+    normals: Vec<Point>,
+}
+fn pose(elapsed: f64) -> Pose {
     let scene = scene();
     let state = state(elapsed);
-    let angle = state.phase * std::f64::consts::TAU;
+    let angle = elapsed * 0.22;
     let angles = [
         0.30 * angle.sin(),
         0.07 * (angle + 0.4).sin(),
@@ -226,6 +229,174 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
             }))
         })
         .collect();
+    let normals: Vec<_> = scene
+        .protein
+        .iter()
+        .map(|(_, _, normal)| rotate(*normal, angles))
+        .collect();
+    Pose {
+        state,
+        angle,
+        anchor,
+        protein,
+        ligand,
+        normals,
+    }
+}
+pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
+    let scene = scene();
+    let Pose {
+        state,
+        angle,
+        anchor,
+        protein,
+        ligand,
+        normals,
+    } = pose(elapsed);
+    image.clear();
+    let gold = [250, 201, 116];
+    let border = [51, 61, 72];
+    for (a, b) in [
+        ([4.0, 17.0, 200.0], [18.0, 17.0, 200.0]),
+        ([144.0, 17.0, 200.0], [1099.0, 17.0, 200.0]),
+        ([4.0, 17.0, 200.0], [4.0, 246.0, 200.0]),
+        ([1099.0, 17.0, 200.0], [1099.0, 246.0, 200.0]),
+        ([4.0, 246.0, 200.0], [18.0, 246.0, 200.0]),
+        ([300.0, 246.0, 200.0], [988.0, 246.0, 200.0]),
+        ([1064.0, 246.0, 200.0], [1099.0, 246.0, 200.0]),
+    ] {
+        image.line(a, b, 0.25, border, 0.8);
+    }
+    for x in [26.0, 1071.0] {
+        for y in [67.0, 217.0] {
+            image.line(
+                [x - 3.0, y, 200.0],
+                [x + 3.0, y, 200.0],
+                0.25,
+                [52, 75, 84],
+                0.8,
+            );
+            image.line(
+                [x, y - 3.0, 200.0],
+                [x, y + 3.0, 200.0],
+                0.25,
+                [52, 75, 84],
+                0.8,
+            );
+        }
+    }
+    for i in 0..26 {
+        image.dot(
+            [
+                500.0 + i as f64 * 10.0,
+                125.0 + (i as f64 * 0.28 + angle).sin() * 3.0,
+                -100.0,
+            ],
+            0.35,
+            [45, 80, 77],
+            0.6,
+        );
+    }
+    let mut order: Vec<_> = (0..protein.len()).collect();
+    order.sort_unstable_by(|a, b| protein[*a][2].total_cmp(&protein[*b][2]));
+    for i in order {
+        let p = protein[i];
+        let normal = normals[i];
+        let depth = ((p[2] + 50.0) / 100.0).clamp(0.0, 1.0);
+        let tint = scene.protein[i].1 * state.contact;
+        let brightness = lighting(normal, p[2]);
+        let color = std::array::from_fn(|channel| {
+            mix(
+                crate::raster::BACK[channel] as f64,
+                mix(
+                    [96.0, 236.0, 204.0][channel],
+                    [255.0, 211.0, 135.0][channel],
+                    tint,
+                ),
+                brightness,
+            ) as u8
+        });
+        image.dot(
+            p,
+            0.58 + 0.48 * depth,
+            color,
+            if normal[2] < 0.0 { 0.7 } else { 1.0 },
+        );
+    }
+    if state.contact > 0.001 {
+        for &(atom, point) in &scene.contacts {
+            let (a, b) = (ligand[atom], protein[point]);
+            for step in (0..12).step_by(2) {
+                let start = std::array::from_fn(|i| mix(a[i], b[i], step as f64 / 12.0));
+                let end = std::array::from_fn(|i| mix(a[i], b[i], (step + 1) as f64 / 12.0));
+                image.line(start, end, 0.35, gold, state.contact * 0.7);
+            }
+        }
+    }
+    for &(a, b) in &scene.bonds {
+        image.line(ligand[a], ligand[b], 0.38, [225, 179, 103], 0.9);
+    }
+    for (i, &p) in ligand.iter().enumerate() {
+        let depth = ((p[2] + 40.0) / 100.0).clamp(0.0, 1.0);
+        image.dot(
+            p,
+            1.25 + 0.35 * depth,
+            if i == 15 { [99, 222, 195] } else { gold },
+            1.0,
+        );
+        image.dot(
+            [p[0] - 0.35, p[1] - 0.4, p[2] + 0.1],
+            0.45,
+            [255, 239, 196],
+            0.7,
+        );
+    }
+    if state.pulse > 0.001 {
+        image.glow(
+            project([anchor[0] - 167.0, anchor[1], anchor[2]]),
+            state.pulse,
+        );
+    }
+    // Frame gaps keep the caption integrated with the terminal background.
+    image.text(24, 5, "MOLECULAR ATLAS", gold);
+    image.text(26, 31, "PROTEIN", [89, 226, 206]);
+    image.text(808, 31, "LIGAND", gold);
+    image.text(
+        26,
+        240,
+        "PROTEIN + LIGAND / LIVE SIMULATION",
+        [131, 151, 165],
+    );
+    image.text(1000, 240, "LIVE 3D", [99, 124, 135]);
+    image.text(
+        700,
+        201,
+        match state.label {
+            "EXPLORING" => "IDLE / ROTATING",
+            "APPROACH" => "APPROACH / POCKET SEARCH",
+            "BOUND" => "BOUND / CONTACT PULSE",
+            _ => "RELEASE / RETURN",
+        },
+        if state.contact > 0.5 {
+            gold
+        } else {
+            [99, 124, 135]
+        },
+    );
+}
+pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
+    if area.width < 40 || area.height < 7 {
+        return;
+    }
+    let scene = scene();
+    let Pose {
+        state,
+        angle,
+        anchor,
+        protein,
+        ligand,
+        normals,
+    } = pose(elapsed);
     let mut order: Vec<_> = (0..protein.len()).collect();
     order.sort_unstable_by(|a, b| protein[*a][2].total_cmp(&protein[*b][2]));
     let block = Block::default()
@@ -238,18 +409,13 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
             Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
         ))
         .title_bottom(Line::styled(
-            format!("─ PROTEIN + LIGAND / {} / LOOP 08s ", state.label),
+            format!("─ PROTEIN + LIGAND / {} / LIVE 3D ", state.label),
             Color::Rgb(147, 159, 178),
         ));
     let inner = block.inner(area);
     let span = (inner.width as f64 / (2.0 * inner.height as f64) * 224.0).max(640.0);
     let left = 615.0 - span / 2.0;
     let vertical = span * inner.height as f64 / inner.width as f64;
-    let normals: Vec<_> = scene
-        .protein
-        .iter()
-        .map(|(_, _, normal)| rotate(*normal, angles))
-        .collect();
     Canvas::default()
         .block(block)
         .background_color(BACK)
@@ -369,6 +535,50 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_pixels_keep_detail_and_continue_beyond_the_binding_cycle() {
+        let mut image = crate::raster::Raster::new();
+        render_pixels(&mut image, 0.12345);
+        let first = image.pixels.clone();
+        let colors: std::collections::HashSet<_> = first.as_chunks::<3>().0.iter().collect();
+        assert!(
+            colors.len() > 200,
+            "pixel lighting and antialiasing must retain fine shades"
+        );
+        render_pixels(&mut image, 0.14012);
+        let subframe_changes = first
+            .iter()
+            .zip(&image.pixels)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            subframe_changes > 100,
+            "motion must be calculated between recorded-frame timestamps"
+        );
+        assert!(
+            subframe_changes < first.len() / 10,
+            "nearby times must move smoothly"
+        );
+        render_pixels(&mut image, 8.12345);
+        assert_ne!(
+            first, image.pixels,
+            "rotation must continue instead of rewinding every eight seconds"
+        );
+        let gold_in_pocket = |pixels: &[u8]| {
+            (75..180)
+                .flat_map(|y| (400..550).map(move |x| (y * crate::raster::WIDTH + x) * 3))
+                .filter(|&i| {
+                    pixels[i] > 130 && pixels[i] > pixels[i + 1] && pixels[i + 1] > pixels[i + 2]
+                })
+                .count()
+        };
+        let free = gold_in_pocket(&first);
+        render_pixels(&mut image, 4.3);
+        assert!(
+            gold_in_pocket(&image.pixels) > free + 20,
+            "binding must bring gold atoms and contacts into the pocket"
+        );
+    }
     #[test]
     fn surface_lighting_and_perspective_expose_depth() {
         assert!(lighting([-0.6, 0.0, 0.8], 30.0) > lighting([0.6, 0.0, 0.8], 30.0) + 0.2);

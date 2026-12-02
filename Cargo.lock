@@ -1212,11 +1212,13 @@ dependencies = [
 
 [[package]]
 name = "usage-dashboard"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
+ "base64",
  "chrono",
  "clap",
  "crossterm",
+ "flate2",
  "nvml-wrapper",
  "ratatui",
  "serde",
