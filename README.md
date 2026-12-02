@@ -42,7 +42,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-When there is room below the GPUs, the interactive terminal shows an ambient molecular docking animation. It stays out of the VS Code sidebar and browser monitor. Resize the terminal to reveal it; quota and GPU rows always take priority.
+When there is room below the GPUs, the interactive terminal shows an ambient 3D view of the EGFR–gefitinib complex ([PDB 2ITY](https://www.rcsb.org/structure/2ITY)), with depth shading and a ligand close-up inspired by [Mol*](https://molstar.org/). It stays out of the VS Code sidebar and browser monitor. The bundled coordinates work offline; see [data provenance](assets/README.md). Resize the terminal to reveal it; quota and GPU rows always take priority.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 

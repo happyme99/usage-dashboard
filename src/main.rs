@@ -1,5 +1,6 @@
 mod browser;
 mod data;
+mod discovery;
 mod gpu;
 mod ui;
 mod vscode;
@@ -299,8 +300,8 @@ fn interactive(
                 let spare = height.saturating_sub(top);
                 animated = spare >= 7 && area.width >= 40;
                 if animated {
-                    ui::discovery(
-                        ratatui::layout::Rect::new(0, top, area.width, spare.min(14)),
+                    discovery::render(
+                        ratatui::layout::Rect::new(0, top, area.width, spare.min(18)),
                         frame.buffer_mut(),
                         started.elapsed().as_secs_f64(),
                     );
