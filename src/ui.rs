@@ -136,7 +136,13 @@ fn provider(
 }
 fn reset_line(q: &Quota) -> String {
     q.resets_at
-        .map(|at| format!("{} KST · {}", kst(at, "%m/%d %H:%M"), countdown(Some(at))))
+        .map(|at| {
+            format!(
+                "{} KST · {}",
+                kst(at, "%m/%d (%a) %H:%M"),
+                countdown(Some(at))
+            )
+        })
         .unwrap_or_else(|| "Reset time unavailable".into())
 }
 fn panel(
@@ -460,7 +466,7 @@ mod tests {
                 .map(|c| c.symbol())
                 .collect::<String>();
             assert!(text.contains("42.0%"));
-            assert!(text.contains("12/03 03:15 KST"));
+            assert!(text.contains("12/03 (Thu) 03:15 KST"));
             assert!(text.contains("1.0/2.0"));
         }
     }

@@ -4,11 +4,9 @@ A Rust dashboard for Claude Code, Codex CLI, and NVIDIA GPUs.
 
 ![Usage dashboard preview](docs/preview.png)
 
-*Browser preview with anonymized usernames.*
-
 ## Install
 
-Linux, Git, and a C compiler are required. The installer sets up Rust when missing and builds the binary. Existing Rust installations need version 1.88 or later.
+Linux, Git, curl, and a C compiler are required. The installer sets up Rust when missing and builds the binary. Existing Rust installations need version 1.88 or later.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/happyme99/usage-dashboard/main/install.sh | sh
@@ -16,27 +14,20 @@ curl -fsSL https://raw.githubusercontent.com/happyme99/usage-dashboard/main/inst
 
 Run `usage` (or `~/.local/bin/usage`). Sign in through the Claude and Codex CLIs to see account quotas. GPU monitoring uses the NVIDIA driver directly.
 
-## A separate monitor window
+## Beside your Codex terminal in VS Code
 
-Run `usage` and press **d**, or run `usage --web`.
+The **Usage Dashboard** extension puts the monitor in VS Code's right-hand Secondary Side Bar, within your existing window. Keep working in the terminal while its data updates.
 
-The monitor starts in the background, prints its browser link, and returns to your shell. Open the link, then click **Float**.
+The installer installs the extension when the VS Code CLI is available. Otherwise, run **Extensions: Install from VSIX** and choose `~/.local/share/usage-dashboard/usage-dashboard.vsix`. VS Code 1.106+ is required.
 
-- Browsers supporting Document Picture-in-Picture, including Chrome, use an always-on-top window. [Chrome documentation](https://developer.chrome.com/docs/web-platform/document-picture-in-picture)
-- Other browsers open a regular, resizable popup.
-- Drag the window to your preferred corner and resize its edges.
-- Close the floating window to return the monitor to its browser tab.
-- Close all dashboard tabs to let its background service stop after two minutes.
+- Run `usage` and press **d**, or run `usage --vscode`.
+- You can also run **Usage: Show Monitor** from the Command Palette.
+- Drag the sidebar boundary to resize it.
+- The monitor opens beside your work and returns keyboard focus to the terminal.
+- Its **Terminal** button returns focus to your terminal.
+- If the executable is installed elsewhere, set **Usage Dashboard: Executable** in VS Code's remote settings.
 
-The browser and terminal share the same dark palette, provider cards, usage bars, and GPU table.
-
-### SSH and VS Code
-
-The service listens on `127.0.0.1` on the remote machine. In VS Code's **Ports** panel, forward the port printed by `usage`, then open its browser link. If VS Code assigns a different local port, replace only the link's port and keep the full path.
-
-With plain SSH, use `ssh -N -L LOCAL_PORT:127.0.0.1:REMOTE_PORT HOST`, then open the printed link using `LOCAL_PORT`.
-
-Each launch uses a private random URL. Initial browser connection is allowed for ten minutes. The server exits after two minutes without dashboard requests.
+The extension runs alongside the Rust backend on the SSH host and carries data through VS Code's webview messaging.
 
 ## Controls
 
@@ -45,19 +36,20 @@ Each launch uses a private random URL. Initial browser connection is allowed for
 | `r` | Refresh usage and GPU data |
 | `m` | Toggle used / remaining quota |
 | `t` | Switch token window between 5h, 24h, and 7d |
-| `d` | Open the browser from the terminal, or float it from the browser |
+| `d` | Show the VS Code sidebar |
 | `j/k`, arrows | Scroll the terminal dashboard |
 | `q` | Quit the terminal dashboard |
 
-Quota reset dates use **KST (UTC+9)**. Local logs and GPUs refresh every 2 seconds by default. Usage APIs refresh about every 60 seconds.
+Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default. Usage APIs refresh about every 60 seconds.
 
 ```sh
-usage --web            # Separate browser monitor
+usage --vscode         # Show monitor beside the work terminal
 usage --left           # Remaining quota
 usage -i 5             # Refresh every 5 seconds
 usage --once           # Print one snapshot
 usage --offline        # Skip usage API requests
 usage --json           # Structured output
+usage --web            # Optional standalone browser view
 ```
 
 NVML runs in a persistent worker with a 6-second timeout. Session logs are read incrementally, including handling partial writes, truncation, and file replacement.
@@ -69,3 +61,7 @@ cargo test
 cargo build --release --locked
 ./target/release/usage
 ```
+
+Run `node --test vscode/extension.test.js` to check the extension against the built backend.
+
+To rebuild the extension package, run `node scripts/package-vscode.mjs` with `zip` installed.

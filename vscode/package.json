@@ -1,0 +1,33 @@
+{
+  "name": "usage-dashboard",
+  "displayName": "Usage Dashboard",
+  "description": "Claude, Codex, and GPU usage beside your terminal.",
+  "version": "0.2.3",
+  "publisher": "happyme99",
+  "engines": {"vscode": "^1.106.0"},
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {"untrustedWorkspaces": {"supported": false}},
+  "contributes": {
+    "commands": [{"command": "usageDashboard.open", "title": "Usage: Show Monitor"}],
+    "viewsContainers": {
+      "secondarySidebar": [{"id": "usageDashboard", "title": "Usage", "icon": "$(dashboard)"}]
+    },
+    "views": {
+      "usageDashboard": [{"type": "webview", "id": "usageDashboard.monitor", "name": "Usage", "initialSize": 500}]
+    },
+    "configuration": {
+      "title": "Usage Dashboard",
+      "properties": {
+        "usageDashboard.executable": {
+          "type": "string",
+          "default": "~/.local/bin/usage",
+          "scope": "machine",
+          "description": "Path to the Rust usage executable on the machine running your terminal."
+        }
+      }
+    }
+  }
+}

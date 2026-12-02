@@ -2,6 +2,7 @@ mod browser;
 mod data;
 mod gpu;
 mod ui;
+mod vscode;
 
 use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -46,6 +47,8 @@ pub struct Args {
         help = "Open the dashboard in a separate browser window"
     )]
     web: bool,
+    #[arg(long, help = "Show the monitor beside the terminal in VS Code")]
+    vscode: bool,
     #[arg(long, hide = true)]
     serve: bool,
     #[arg(long, hide = true)]
@@ -67,6 +70,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args.serve {
         browser::serve(&args)?;
+        return Ok(());
+    }
+    if args.vscode {
+        vscode::launch(&args)?;
         return Ok(());
     }
     if args.web {
@@ -117,7 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = interactive(&mut terminal, &mut args);
     ratatui::restore();
     if result? {
-        browser::launch(&args)?;
+        vscode::launch(&args)?;
     }
     Ok(())
 }
@@ -278,9 +285,9 @@ fn interactive(
                     }
                 }
                 let keys = if area.width < 70 {
-                    "q Quit  r m t  d Browser"
+                    "q Quit  r m t  d Sidebar"
                 } else {
-                    "q Quit   r Refresh   m Used/Left   t Tokens   d Browser"
+                    "q Quit   r Refresh   m Used/Left   t Tokens   d Sidebar"
                 };
                 let footer = format!("{keys}  j/k Scroll");
                 frame.render_widget(
