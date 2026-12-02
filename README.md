@@ -42,7 +42,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-The Molecular Atlas scene appears below the GPUs. In [VS Code 1.110+](https://code.visualstudio.com/updates/v1_110/#kitty-graphics-protocol) (or another supported terminal with Kitty graphics), Rust draws a **live 1104 × 258 scene at up to 30 FPS**; the footer shows **Live HD**. Every frame is calculated from 3D points, with antialiasing, depth occlusion, surface lighting, thin ligand bonds, and contact pulses. The binding cycle takes eight seconds while rotation continues independently, without a video loop resetting. No GIF frames or video decoder are used. See the [live terminal preview](docs/terminal-hd-preview.png) and [renderer details](assets/README.md).
+The Molecular Binding scene appears below the GPUs. In [VS Code 1.110+](https://code.visualstudio.com/updates/v1_110/#kitty-graphics-protocol) (or another supported terminal with Kitty graphics), Rust draws a **live 1104 × 258 scene at up to 30 FPS**; the footer shows **Live HD**. Every frame is calculated from 3D points, with antialiasing, depth occlusion, surface lighting, thin molecule bonds, and contact pulses. The binding cycle takes eight seconds while rotation continues independently, without a video loop resetting. No GIF frames or video decoder are used. See the [live terminal preview](docs/terminal-hd-preview.png) and [renderer details](assets/README.md).
 
 In VS Code workspace settings, enable:
 
@@ -73,7 +73,7 @@ NVML runs in a persistent worker with a 6-second timeout. Session logs are read 
 
 ## Canvas banner
 
-Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free live scene keeps a **1104 × 258** aspect ratio and cycles through approach, binding, two subtle contact pulses, and release in **8 seconds**, with independent continuous rotation. It uses a vertical, twisted teal dot column, perspective, surface lighting, a gold ring-shaped ligand, and a thin scientific instrument frame. Playback supports pause and reduced motion and stops rendering while its tab is hidden.
+Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free live scene keeps a **1104 × 258** aspect ratio and cycles through approach, binding, two subtle contact pulses, and release in **8 seconds**, with independent continuous rotation. It uses a vertical, twisted teal dot column, perspective, surface lighting, a gold ring-shaped molecule, and a thin scientific instrument frame. Playback supports pause and reduced motion and stops rendering while its tab is hidden.
 
 ![Molecular binding banner](docs/molecular-banner-preview.png)
 

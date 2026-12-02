@@ -15,6 +15,7 @@ const H: f64 = 258.0;
 const ANCHOR: Point = [81.0, 5.0, 7.0];
 const BACK: Color = Color::Rgb(18, 23, 32);
 const GOLD: Color = Color::Rgb(250, 201, 116);
+const TEAL: [f64; 3] = [88.0, 207.0, 178.0];
 struct Scene {
     protein: Vec<(Point, f64, Point)>,
     atoms: Vec<Point>,
@@ -87,14 +88,14 @@ fn project([x, y, z]: Point) -> Point {
 }
 fn lighting(normal: Point, depth: f64) -> f64 {
     if normal[2] < 0.0 {
-        return (0.08 + 0.08 * (1.0 + normal[2])).max(0.03);
+        return 0.30 + 0.10 * (1.0 + normal[2]);
     }
     let diffuse = (-0.45 * normal[0] + 0.65 * normal[1] + 0.61 * normal[2]).max(0.0);
     let reflection = (-0.25 * normal[0] + 0.36 * normal[1] + 0.9 * normal[2])
         .max(0.0)
         .powi(18);
-    (0.12 + 0.65 * diffuse + 0.12 * ((depth + 60.0) / 120.0).clamp(0.0, 1.0) + 0.28 * reflection)
-        .clamp(0.08, 1.0)
+    (0.65 + 0.20 * diffuse + 0.08 * ((depth + 60.0) / 120.0).clamp(0.0, 1.0) + 0.06 * reflection)
+        .clamp(0.65, 1.0)
 }
 fn scene() -> &'static Scene {
     static SCENE: OnceLock<Scene> = OnceLock::new();
@@ -257,15 +258,15 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
     let gold = [250, 201, 116];
     let border = [51, 61, 72];
     for (a, b) in [
-        ([4.0, 17.0, 200.0], [18.0, 17.0, 200.0]),
-        ([144.0, 17.0, 200.0], [1099.0, 17.0, 200.0]),
-        ([4.0, 17.0, 200.0], [4.0, 246.0, 200.0]),
-        ([1099.0, 17.0, 200.0], [1099.0, 246.0, 200.0]),
-        ([4.0, 246.0, 200.0], [18.0, 246.0, 200.0]),
-        ([300.0, 246.0, 200.0], [988.0, 246.0, 200.0]),
-        ([1064.0, 246.0, 200.0], [1099.0, 246.0, 200.0]),
+        ([4.5, 17.5, 200.0], [18.5, 17.5, 200.0]),
+        ([168.5, 17.5, 200.0], [1099.5, 17.5, 200.0]),
+        ([4.5, 17.5, 200.0], [4.5, 246.5, 200.0]),
+        ([1099.5, 17.5, 200.0], [1099.5, 246.5, 200.0]),
+        ([4.5, 246.5, 200.0], [18.5, 246.5, 200.0]),
+        ([324.5, 246.5, 200.0], [988.5, 246.5, 200.0]),
+        ([1064.5, 246.5, 200.0], [1099.5, 246.5, 200.0]),
     ] {
-        image.line(a, b, 0.25, border, 0.8);
+        image.line(a, b, 0.5, border, 1.0);
     }
     for x in [26.0, 1071.0] {
         for y in [67.0, 217.0] {
@@ -308,11 +309,7 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         let color = std::array::from_fn(|channel| {
             mix(
                 crate::raster::BACK[channel] as f64,
-                mix(
-                    [96.0, 236.0, 204.0][channel],
-                    [255.0, 211.0, 135.0][channel],
-                    tint,
-                ),
+                mix(TEAL[channel], [250.0, 201.0, 116.0][channel], tint),
                 brightness,
             ) as u8
         });
@@ -334,7 +331,7 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         }
     }
     for &(a, b) in &scene.bonds {
-        image.line(ligand[a], ligand[b], 0.38, [225, 179, 103], 0.9);
+        image.line(ligand[a], ligand[b], 0.38, [192, 156, 95], 1.0);
     }
     for (i, &p) in ligand.iter().enumerate() {
         let depth = ((p[2] + 40.0) / 100.0).clamp(0.0, 1.0);
@@ -347,8 +344,8 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         image.dot(
             [p[0] - 0.35, p[1] - 0.4, p[2] + 0.1],
             0.45,
-            [255, 239, 196],
-            0.7,
+            [255, 222, 155],
+            0.35,
         );
     }
     if state.pulse > 0.001 {
@@ -358,13 +355,13 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         );
     }
     // Frame gaps keep the caption integrated with the terminal background.
-    image.text(24, 5, "MOLECULAR ATLAS", gold);
+    image.text(24, 5, "MOLECULAR BINDING", gold);
     image.text(26, 31, "PROTEIN", [89, 226, 206]);
-    image.text(808, 31, "LIGAND", gold);
+    image.text(808, 31, "MOLECULE", gold);
     image.text(
         26,
         240,
-        "PROTEIN + LIGAND / LIVE SIMULATION",
+        "PROTEIN + MOLECULE / LIVE SIMULATION",
         [131, 151, 165],
     );
     image.text(1000, 240, "LIVE 3D", [99, 124, 135]);
@@ -405,11 +402,11 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
         .border_style(Style::default().fg(Color::Rgb(54, 65, 82)))
         .style(Style::default().bg(BACK))
         .title(Line::styled(
-            "─ MOLECULAR ATLAS ",
+            "─ MOLECULAR BINDING ",
             Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
         ))
         .title_bottom(Line::styled(
-            format!("─ PROTEIN + LIGAND / {} / LIVE 3D ", state.label),
+            format!("─ PROTEIN + MOLECULE / {} / LIVE 3D ", state.label),
             Color::Rgb(147, 159, 178),
         ));
     let inner = block.inner(area);
@@ -428,7 +425,11 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
                     H - 42.0,
                     ratatui::text::Span::styled("PROTEIN", Color::Rgb(89, 226, 206)),
                 );
-                context.print(808.0, H - 42.0, ratatui::text::Span::styled("LIGAND", GOLD));
+                context.print(
+                    808.0,
+                    H - 42.0,
+                    ratatui::text::Span::styled("MOLECULE", GOLD),
+                );
                 let label = match state.label {
                     "EXPLORING" => "IDLE / ROTATING",
                     "APPROACH" => "APPROACH / POCKET SEARCH",
@@ -464,11 +465,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
                     let gold = scene.protein[i].1 * state.contact;
                     let brightness = lighting(normal, p[2]);
                     let rgb: [u8; 3] = std::array::from_fn(|channel| {
-                        let base = mix(
-                            [96.0, 236.0, 204.0][channel],
-                            [255.0, 211.0, 135.0][channel],
-                            gold,
-                        );
+                        let base = mix(TEAL[channel], [250.0, 201.0, 116.0][channel], gold);
                         mix([18.0, 23.0, 32.0][channel], base, brightness) as u8
                     });
                     context.draw(&Points {
@@ -501,7 +498,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
                     y1: H - a[1],
                     x2: b[0],
                     y2: H - b[1],
-                    color: Color::Rgb(190, 154, 98),
+                    color: Color::Rgb(192, 156, 95),
                 });
             }
             for (index, p) in ligand.iter().enumerate() {
@@ -535,6 +532,33 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reference_teal_stays_visible_and_border_and_gold_keep_their_palette() {
+        let mut image = crate::raster::Raster::new();
+        render_pixels(&mut image, 0.0);
+        let mut greens = Vec::new();
+        for y in 38..230 {
+            for x in 300..460 {
+                let pixel = &image.pixels[(y * crate::raster::WIDTH + x) * 3..][..3];
+                if pixel[1] > 65 && pixel[1] as u16 > pixel[0] as u16 * 3 / 2 && pixel[2] > pixel[0]
+                {
+                    greens.push(pixel[1]);
+                }
+            }
+        }
+        greens.sort_unstable();
+        assert!(greens.len() > 2000);
+        assert!(
+            greens[greens.len() * 9 / 10] >= 165,
+            "teal cores must not disappear into the dark background"
+        );
+        let border = &image.pixels[(17 * crate::raster::WIDTH + 500) * 3..][..3];
+        assert!(border
+            .iter()
+            .zip([51, 61, 72])
+            .all(|(&actual, expected)| actual.abs_diff(expected) <= 4));
+        assert!(image.pixels.as_chunks::<3>().0.contains(&[250, 201, 116]));
+    }
     #[test]
     fn live_pixels_keep_detail_and_continue_beyond_the_binding_cycle() {
         let mut image = crate::raster::Raster::new();
@@ -581,8 +605,8 @@ mod tests {
     }
     #[test]
     fn surface_lighting_and_perspective_expose_depth() {
-        assert!(lighting([-0.6, 0.0, 0.8], 30.0) > lighting([0.6, 0.0, 0.8], 30.0) + 0.2);
-        assert!(lighting([0.0, 0.0, 1.0], 30.0) > lighting([0.0, 0.0, -1.0], -30.0) * 3.0);
+        assert!(lighting([-0.6, 0.0, 0.8], 30.0) > lighting([0.6, 0.0, 0.8], 30.0) + 0.08);
+        assert!(lighting([0.0, 0.0, 1.0], 30.0) > lighting([0.0, 0.0, -1.0], -30.0) * 2.5);
         assert!(project([20.0, 0.0, 60.0])[0] > project([20.0, 0.0, -60.0])[0]);
         for (_, _, normal) in &scene().protein {
             assert!((normal.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < 1e-10);

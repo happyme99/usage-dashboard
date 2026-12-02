@@ -51,7 +51,7 @@ test("responsive backing store, pause, visibility, and reduced motion",()=>{
   reduced.handlers.click();assert.equal(reduced.button.textContent,"Pause");assert.ok(reduced.frames()>0);
 });
 
-test("reference layout uses a tall twisted dot column and atlas labels",()=>{
+test("reference layout uses a tall twisted dot column and binding labels",()=>{
   const app=setup();
   const shape=app.run(`(() => {
     const xs=protein.map(p=>p.position[0]),ys=protein.map(p=>p.position[1]);
@@ -60,9 +60,9 @@ test("reference layout uses a tall twisted dot column and atlas labels",()=>{
   assert.ok(shape.width>100 && shape.width<140);
   assert.equal(shape.height,190);
   assert.ok(shape.height>shape.width*1.5);
-  assert.ok(app.texts.some(([label,x,y])=>label==="MOLECULAR ATLAS"&&x===25&&y===20));
+  assert.ok(app.texts.some(([label,x,y])=>label==="MOLECULAR BINDING"&&x===25&&y===20));
   assert.ok(app.texts.some(([label,x,y])=>label==="PROTEIN"&&x===26&&y===42));
-  assert.ok(app.texts.some(([label,x,y])=>label==="LIGAND"&&x===808&&y===42));
+  assert.ok(app.texts.some(([label,x,y])=>label==="MOLECULE"&&x===808&&y===42));
 });
 
 test("live rotation continues after one binding cycle and uses depth lighting",()=>{
