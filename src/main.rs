@@ -251,6 +251,10 @@ fn interactive(
     let mut offset = 0u16;
     let mut window = window_index(&args.window);
     let mut last_draw = Instant::now() - Duration::from_secs(2);
+    let mut last_content = last_draw;
+    let started = Instant::now();
+    let mut body = None;
+    let mut animated = false;
     let mut dirty = true;
     loop {
         for update in workers.rx.try_iter() {
@@ -261,25 +265,45 @@ fn interactive(
             }
             dirty = true;
         }
-        if dirty || last_draw.elapsed() >= Duration::from_secs(1) {
+        if dirty || last_content.elapsed() >= Duration::from_secs(1) {
             let mut display = providers.clone();
             data::apply_apis(&mut display, &apis);
+            body = Some(ui::content(
+                &display,
+                &gpu["gpu"],
+                gpu["gpu_error"].as_str().unwrap_or(""),
+                terminal.size()?.width,
+                window,
+                args,
+            ));
+            last_content = Instant::now();
+            dirty = true;
+        }
+        let draw_interval = if animated {
+            Duration::from_millis(125)
+        } else {
+            Duration::from_secs(1)
+        };
+        if dirty || last_draw.elapsed() >= draw_interval {
             terminal.draw(|frame| {
                 let area = frame.area();
-                let body = ui::content(
-                    &display,
-                    &gpu["gpu"],
-                    gpu["gpu_error"].as_str().unwrap_or(""),
-                    area.width,
-                    window,
-                    args,
-                );
+                let body = body.as_ref().expect("dashboard initialized");
                 let height = area.height.saturating_sub(1);
                 offset = offset.min(body.area.height.saturating_sub(height));
                 for y in 0..height.min(body.area.height) {
-                    for x in 0..area.width {
+                    for x in 0..area.width.min(body.area.width) {
                         frame.buffer_mut()[(x, y)] = body[(x, y + offset)].clone();
                     }
+                }
+                let top = body.area.height.saturating_sub(offset).saturating_add(1);
+                let spare = height.saturating_sub(top);
+                animated = spare >= 7 && area.width >= 40;
+                if animated {
+                    ui::discovery(
+                        ratatui::layout::Rect::new(0, top, area.width, spare.min(14)),
+                        frame.buffer_mut(),
+                        started.elapsed().as_secs_f64(),
+                    );
                 }
                 let keys = if area.width < 70 {
                     "q Quit  r m t  d Sidebar"
@@ -295,7 +319,11 @@ fn interactive(
             dirty = false;
             last_draw = Instant::now();
         }
-        if !event::poll(Duration::from_millis(100))? {
+        if !event::poll(
+            draw_interval
+                .saturating_sub(last_draw.elapsed())
+                .min(Duration::from_millis(100)),
+        )? {
             continue;
         }
         match event::read()? {

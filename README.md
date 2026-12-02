@@ -42,6 +42,8 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
+When there is room below the GPUs, the interactive terminal shows an ambient molecular docking animation. It stays out of the VS Code sidebar and browser monitor. Resize the terminal to reveal it; quota and GPU rows always take priority.
+
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 
 Usage APIs share a private cache across monitors and refresh at most once every 60 seconds per account. HTTP 429 responses trigger a shared 5–30 minute backoff (or longer when requested by the server). Manual refresh respects this cooldown. During temporary failures, the last successful quota stays visible with a **Cached** label and a KST retry time, including after restarting the monitor. If no successful quota has been saved yet, the error is shown until the API recovers. Authentication failures require signing in through the CLI again.

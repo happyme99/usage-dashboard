@@ -170,6 +170,139 @@ fn panel(
         .padding(ratatui::widgets::Padding::horizontal(padding));
     Paragraph::new(lines).block(block).render(area, buffer);
 }
+pub fn discovery(area: Rect, buffer: &mut Buffer, elapsed: f64) {
+    use ratatui::widgets::canvas::{Canvas, Circle, Line as Bond};
+    if area.width < 40 || area.height < 7 {
+        return;
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(EDGE))
+        .title(Line::styled("─ MOLECULAR DOCKING ", bold(GPU)))
+        .title_bottom(Line::styled("─ ligand · binding pocket ", MUTED));
+    let inner = block.inner(area);
+    let extent = (100.0 * inner.height as f64 / inner.width as f64).max(8.0);
+    let approach = (1.0 - (elapsed * std::f64::consts::TAU / 18.0).cos()) / 2.0;
+    let yaw = elapsed * 0.35;
+    let roll = (elapsed * 0.3).sin() * 0.3;
+    let atoms = [
+        (-4.5, 0.0, 0.6),
+        (-2.25, 3.9, -0.6),
+        (2.25, 3.9, 0.6),
+        (4.5, 0.0, -0.6),
+        (2.25, -3.9, 0.6),
+        (-2.25, -3.9, -0.6),
+        (-8.0, 0.0, 1.2),
+        (-10.5, 3.3, 0.0),
+        (7.5, 0.0, 1.2),
+        (9.5, -3.5, -1.0),
+        (12.0, -2.0, 0.0),
+    ];
+    let points = atoms.map(|(x, y, z)| {
+        let x = x * yaw.cos() + z * yaw.sin();
+        let scale = extent / 12.0;
+        (
+            28.0 + 34.0 * approach + (x * roll.cos() - y * roll.sin()) * scale,
+            (x * roll.sin() + y * roll.cos()) * scale,
+        )
+    });
+    Canvas::default()
+        .block(block)
+        .background_color(BACK)
+        .x_bounds([0.0, 100.0])
+        .y_bounds([-extent, extent])
+        .paint(|context| {
+            // An open protein ribbon surrounds the ligand's destination.
+            for strand in 0..3 {
+                let color = [
+                    Color::Rgb(70, 81, 118),
+                    Color::Rgb(116, 123, 175),
+                    Color::Rgb(169, 167, 220),
+                ][strand];
+                let point = |step: usize| {
+                    let angle = -2.15 + 4.3 * step as f64 / 90.0;
+                    (
+                        68.0 + (21.0 + strand as f64 * 1.8) * angle.cos()
+                            + (angle * 5.0 + elapsed * 0.3).sin(),
+                        extent * 0.7 * angle.sin()
+                            + (angle * 4.0 + strand as f64).sin() * extent * 0.08,
+                    )
+                };
+                for step in 0..90 {
+                    let (x1, y1) = point(step);
+                    let (x2, y2) = point(step + 1);
+                    context.draw(&Bond {
+                        x1,
+                        y1,
+                        x2,
+                        y2,
+                        color,
+                    });
+                }
+            }
+            if approach > 0.8 {
+                let (x, y) = points[8];
+                for step in (0..12).step_by(2) {
+                    let a = step as f64 / 12.0;
+                    let b = (step + 1) as f64 / 12.0;
+                    context.draw(&Bond {
+                        x1: x + (84.0 - x) * a,
+                        y1: y * (1.0 - a),
+                        x2: x + (84.0 - x) * b,
+                        y2: y * (1.0 - b),
+                        color: GPU,
+                    });
+                }
+            }
+            context.layer();
+            for (a, b) in [
+                (0, 1),
+                (1, 2),
+                (2, 3),
+                (3, 4),
+                (4, 5),
+                (5, 0),
+                (0, 6),
+                (6, 7),
+                (3, 8),
+                (8, 9),
+                (9, 10),
+            ] {
+                let (x1, y1) = points[a];
+                let (x2, y2) = points[b];
+                context.draw(&Bond {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    color: Color::Rgb(101, 163, 164),
+                });
+            }
+            context.layer();
+            for (index, (x, y)) in points.into_iter().enumerate() {
+                let color = match index {
+                    7 | 9 => accent(0),
+                    1 | 5 => accent(1),
+                    _ => GPU,
+                };
+                context.draw(&Circle {
+                    x,
+                    y,
+                    radius: extent * 0.055,
+                    color,
+                });
+                if index == 7 || index == 1 {
+                    context.print(
+                        x - 0.4,
+                        y,
+                        Span::styled(if index == 7 { "O" } else { "N" }, bold(color)),
+                    );
+                }
+            }
+        })
+        .render(area, buffer);
+}
 pub fn content(
     providers: &[Provider],
     gpu: &Value,
@@ -443,6 +576,30 @@ pub fn content(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn discovery_animates_within_its_area_and_skips_small_spaces() {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        for (width, height) in [(40, 7), (80, 10), (120, 14)] {
+            let screen = Rect::new(0, 0, width + 4, height + 4);
+            let area = Rect::new(2, 2, width, height);
+            let mut first = Buffer::empty(screen);
+            let mut next = Buffer::empty(screen);
+            super::discovery(area, &mut first, 0.0);
+            super::discovery(area, &mut next, 5.0);
+            assert_ne!(first.content, next.content);
+            for y in 0..screen.height {
+                for x in 0..screen.width {
+                    if !area.contains((x, y).into()) {
+                        assert_eq!(first[(x, y)].symbol(), " ");
+                    }
+                }
+            }
+        }
+        let mut small = Buffer::empty(Rect::new(0, 0, 39, 6));
+        let before = small.clone();
+        super::discovery(small.area, &mut small, 5.0);
+        assert_eq!(small, before);
+    }
     #[test]
     fn responsive_layout_keeps_quotas_and_gpu_values() {
         use crate::data::{Provider, Quota};
