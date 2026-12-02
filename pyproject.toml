@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "usage-dashboard"
+version = "0.1.0"
+description = "Claude Code, Codex CLI, and GPU usage in one terminal."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["rich>=13", "gpustat>=1.1.1"]
+
+[project.scripts]
+usage = "usage_dashboard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["usage_dashboard*"]
