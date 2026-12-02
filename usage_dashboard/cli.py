@@ -272,7 +272,7 @@ def interactive(console, pool, claude, codex, args):
                 body = Segments([segment for line in lines[offset : offset + body_height] for segment in line])
                 live.update(Group(body, footer), refresh=True)
 
-                if not select.select([fd], [], [], 0.25)[0]:
+                if not select.select([fd], [], [], min(1.0, args.interval))[0]:
                     continue
                 key = os.read(fd, 1)
                 if key == b"\x1b" and select.select([fd], [], [], 0.03)[0]:

@@ -11,18 +11,8 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
-
-
-
-
-def _short_tok(n: int) -> str:
-    if n >= 1_000_000:
-        return f"{n / 1_000_000:.2f}M"
-    if n >= 1_000:
-        return f"{n / 1_000:.1f}K"
-    return str(n)
 
 
 def _parse_iso(ts: Optional[str]) -> Optional[float]:
@@ -90,26 +80,13 @@ class TokenBucket:
 
 
 @dataclass
-class SessionInfo:
-    provider: str
-    session_id: str
-    model: str
-    last_active: float
-    turns: int
-    tokens: int
-    cwd: str = ""
-
-
-@dataclass
 class ProviderSnapshot:
     name: str
     key: str  # "claude" | "codex"
-    installed: bool = True
     plan: str = ""
     active_procs: int = 0
     last_active: Optional[float] = None
     active_model: str = ""
-    models_used: Dict[str, int] = field(default_factory=dict)
 
     # Quota windows (primary = 5h, secondary = 7d, extra = optional)
     primary_quota: Optional[QuotaWindow] = None
@@ -126,7 +103,6 @@ class ProviderSnapshot:
 
     # Hourly activity over last 24h (index 0 = 23h ago, index 23 = current hour)
     hourly_tokens: List[int] = field(default_factory=lambda: [0] * 24)
-    recent_sessions: List[SessionInfo] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         def qdict(q: Optional[QuotaWindow]) -> Optional[Dict[str, Any]]:
@@ -272,8 +248,6 @@ def _aggregate_events(
 
         if ev.ts >= t7:
             _add_bucket(snap.tokens_7d, ev)
-            if ev.model:
-                snap.models_used[ev.model] = snap.models_used.get(ev.model, 0) + 1
         if ev.ts >= t24:
             _add_bucket(snap.tokens_24h, ev)
             hours_ago = int((cur_hour_start - int(ev.ts // 3600) * 3600) // 3600)
@@ -381,17 +355,13 @@ class ClaudeCollector:
             t = threading.Thread(target=self._fetch_api_sync, daemon=True)
             t.start()
 
-    def _parse_session_file(self, path: str) -> Tuple[List[_TurnEvent], Optional[SessionInfo]]:
+    def _parse_session_file(self, path: str) -> List[_TurnEvent]:
         cached = self._cache.get(path)
         if cached is not None:
             return cached
 
         events: List[_TurnEvent] = []
         seen_ids: set[str] = set()
-        last_ts = 0.0
-        last_model = ""
-        total_tok = 0
-        cwd = ""
 
         try:
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
@@ -402,8 +372,6 @@ class ClaudeCollector:
                         d = json.loads(line)
                     except Exception:
                         continue
-                    if not cwd and isinstance(d.get("cwd"), str):
-                        cwd = d["cwd"]
                     msg = d.get("message")
                     if not isinstance(msg, dict) or "usage" not in msg:
                         continue
@@ -423,33 +391,11 @@ class ClaudeCollector:
                     out = _safe_int(u.get("output_tokens"))
                     reasoning = _safe_int((u.get("output_tokens_details") or {}).get("thinking_tokens"))
                     events.append(_TurnEvent(ts, model, inp, cached_in, cache_wr, out, reasoning))
-                    total_tok += inp + cached_in + cache_wr + out
-                    if ts > last_ts:
-                        last_ts = ts
-                        if model:
-                            last_model = model
         except OSError:
             pass
 
-        sess: Optional[SessionInfo] = None
-        if events:
-            sid = os.path.splitext(os.path.basename(path))[0][:12]
-            if not cwd:
-                parent = os.path.basename(os.path.dirname(path))
-                cwd = parent.replace("-", "/")
-            sess = SessionInfo(
-                provider="claude",
-                session_id=sid,
-                model=last_model or "claude",
-                last_active=last_ts,
-                turns=len(events),
-                tokens=total_tok,
-                cwd=cwd,
-            )
-
-        res = (events, sess)
-        self._cache.set(path, res)
-        return res
+        self._cache.set(path, events)
+        return events
 
     def collect(self, now: float, offline: bool = False, active_procs: int = 0, block_api: bool = False) -> ProviderSnapshot:
         snap = ProviderSnapshot(name="Claude Code", key="claude", active_procs=active_procs)
@@ -508,7 +454,7 @@ class ClaudeCollector:
                 snap.quota_note = api_err
         elif offline:
             snap.quota_source = "local"
-            snap.quota_note = "Offline mode (press [o] for live API)"
+            snap.quota_note = "Offline mode"
         else:
             snap.quota_source = "error" if api_err else "local"
             snap.quota_note = api_err or "Fetching OAuth usage..."
@@ -516,21 +462,15 @@ class ClaudeCollector:
         # Scan local JSONL sessions (only files modified within last 8 days)
         cutoff = now - 8 * 86400
         all_events: List[_TurnEvent] = []
-        sessions: List[SessionInfo] = []
         for path in glob.glob(self.PROJECTS_GLOB):
             try:
                 if os.path.getmtime(path) < cutoff:
                     continue
             except OSError:
                 continue
-            evs, sess = self._parse_session_file(path)
-            all_events.extend(evs)
-            if sess:
-                sessions.append(sess)
+            all_events.extend(self._parse_session_file(path))
 
         _aggregate_events(snap, all_events, now)
-        sessions.sort(key=lambda s: s.last_active, reverse=True)
-        snap.recent_sessions = sessions[:8]
         return snap
 
 
@@ -609,17 +549,14 @@ class CodexCollector:
 
     def _parse_session_file(
         self, path: str
-    ) -> Tuple[List[_TurnEvent], Optional[SessionInfo], Optional[Tuple[float, Dict[str, Any]]]]:
+    ) -> Tuple[List[_TurnEvent], Optional[Tuple[float, Dict[str, Any]]]]:
         cached = self._cache.get(path)
         if cached is not None:
             return cached
 
         events: List[_TurnEvent] = []
         last_rate_limits: Optional[Tuple[float, Dict[str, Any]]] = None
-        last_ts = 0.0
         model = ""
-        cwd = ""
-        sid = os.path.splitext(os.path.basename(path))[0][-12:]
         prev_totals = (0, 0, 0, 0, 0)
 
         try:
@@ -627,7 +564,6 @@ class CodexCollector:
                 for line in f:
                     if not (
                         '"token_count"' in line
-                        or '"session_meta"' in line
                         or '"turn_context"' in line
                     ):
                         continue
@@ -638,12 +574,6 @@ class CodexCollector:
                     etype = d.get("type")
                     p = d.get("payload")
                     if not isinstance(p, dict):
-                        continue
-                    if etype == "session_meta":
-                        if p.get("cwd"):
-                            cwd = str(p["cwd"])
-                        if p.get("id"):
-                            sid = str(p["id"])[:12]
                         continue
                     if etype == "turn_context":
                         if p.get("model"):
@@ -672,8 +602,6 @@ class CodexCollector:
                                 non_cached_in = max(0, inp - cached_in)
                                 if (non_cached_in + cached_in + out) > 0:
                                     events.append(_TurnEvent(ts, model or "codex", non_cached_in, cached_in, cache_wr, out, reas))
-                                    if ts > last_ts:
-                                        last_ts = ts
                             elif isinstance(tot_u, dict):
                                 cur = (
                                     _safe_int(tot_u.get("input_tokens")),
@@ -687,34 +615,18 @@ class CodexCollector:
                                 non_cached = max(0, diff[0] - diff[1])
                                 if (non_cached + diff[1] + diff[3]) > 0:
                                     events.append(_TurnEvent(ts, model or "codex", non_cached, diff[1], diff[2], diff[3], diff[4]))
-                                    if ts > last_ts:
-                                        last_ts = ts
         except OSError:
             pass
 
-        sess: Optional[SessionInfo] = None
-        if events:
-            tot = sum(e.inp + e.cached + e.cache_write + e.out for e in events)
-            sess = SessionInfo(
-                provider="codex",
-                session_id=sid,
-                model=model or "codex",
-                last_active=last_ts,
-                turns=len(events),
-                tokens=tot,
-                cwd=cwd,
-            )
-
-        res = (events, sess, last_rate_limits)
-        self._cache.set(path, res)
-        return res
+        result = (events, last_rate_limits)
+        self._cache.set(path, result)
+        return result
 
     def collect(self, now: float, offline: bool = False, active_procs: int = 0, block_api: bool = False) -> ProviderSnapshot:
         snap = ProviderSnapshot(name="Codex CLI", key="codex", active_procs=active_procs)
 
         cutoff = now - 8 * 86400
         all_events: List[_TurnEvent] = []
-        sessions: List[SessionInfo] = []
         best_rl: Optional[Tuple[float, Dict[str, Any]]] = None
         known_plan: str = ""
 
@@ -724,10 +636,8 @@ class CodexCollector:
                     continue
             except OSError:
                 continue
-            evs, sess, rl = self._parse_session_file(path)
+            evs, rl = self._parse_session_file(path)
             all_events.extend(evs)
-            if sess:
-                sessions.append(sess)
             if rl:
                 pt = str(rl[1].get("plan_type") or "").strip()
                 if pt and pt.lower() != "unknown":
@@ -736,8 +646,6 @@ class CodexCollector:
                     best_rl = rl
 
         _aggregate_events(snap, all_events, now)
-        sessions.sort(key=lambda s: s.last_active, reverse=True)
-        snap.recent_sessions = sessions[:8]
 
         # Populate rate_limits from latest local session JSONL first
         if best_rl:
