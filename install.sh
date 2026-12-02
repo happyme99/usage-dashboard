@@ -11,4 +11,4 @@ if [ -z "$cargo_bin" ]; then
 fi
 
 "$cargo_bin" install --git https://github.com/happyme99/usage-dashboard.git --locked --force --root "$HOME/.local"
-printf '\nInstalled. Run usage (or ~/.local/bin/usage). Press d to dock.\n'
+printf '\nInstalled. Run usage (or ~/.local/bin/usage). Press d to open the browser monitor.\n'

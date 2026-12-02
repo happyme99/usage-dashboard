@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>usage</title>
+<style>
+:root{color-scheme:dark;--bg:#0d1117;--panel:#161c26;--text:#e4eaf3;--muted:#939fb2;--edge:#364152;--claude:#f4a789;--codex:#a8beff;--gpu:#67ddc1;--warn:#ffd184;--danger:#ff8292}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:var(--bg);color:var(--text);font:16px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+button{font:inherit;color:var(--muted);background:transparent;border:1px solid var(--edge);border-radius:5px;padding:6px 11px;cursor:pointer}
+button:hover{color:var(--text);border-color:var(--muted)}
+button:focus-visible{outline:2px solid var(--gpu);outline-offset:3px}
+button:disabled{cursor:wait;opacity:.6}
+#app{max-width:1280px;margin:auto}
+header{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:24px}
+h1{margin:0;font-size:16px;letter-spacing:.06em}
+#status{color:var(--gpu);font-size:14px}
+#clock{margin-left:auto;color:var(--muted);font-size:14px}
+.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:20px}
+.controls small{color:var(--muted);margin-left:auto;font-size:14px}
+.providers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-bottom:24px}
+.card{min-width:0;border:1px solid var(--edge);border-radius:8px;background:var(--panel);position:relative;padding:20px 24px;display:flex;flex-direction:column}
+h2{font-size:16px;margin:-34px 0 0 -8px;padding:0 8px;align-self:flex-start;background:var(--panel);font-weight:700;border-radius:3px}
+.provider{margin-top:12px}
+.provider h2{color:var(--accent)}
+.details{color:var(--muted);margin:8px 0 24px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;min-height:21px}
+.quota+.quota{margin-top:24px}
+.quota-label{display:flex;justify-content:space-between;gap:12px;margin-bottom:10px}
+.quota-label strong{font-size:18px;color:var(--accent)}
+.track{height:5px;background:var(--edge);overflow:hidden}
+.fill{height:100%;background:var(--accent);transition:width .2s ease}
+.reset{font-size:14px;color:var(--muted);margin-top:10px}
+.activity{margin-top:auto;padding-top:26px;color:var(--muted);font-size:14px}
+.activity strong{color:var(--accent);font-size:16px}
+.source{align-self:flex-start;background:var(--panel);color:var(--muted);font-size:14px;margin:16px 0 -32px -8px;padding:0 8px}
+.gpu-card{margin-top:36px;padding-bottom:14px}
+.gpu-card h2{color:var(--gpu)}
+.table-scroll{overflow-x:auto;margin-top:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}
+th{color:var(--muted);font-weight:400;text-align:left;border-bottom:1px solid var(--edge);padding:10px 10px 12px}
+td{padding:9px 10px;vertical-align:middle}
+th:first-child,td:first-child{padding-left:0;width:44px}
+th:last-child,td:last-child{padding-right:0}
+.metric{display:flex;align-items:center;gap:14px}
+.metric .track{width:clamp(65px,11vw,170px);flex:1;min-width:60px}
+.metric b{min-width:42px;text-align:right;font-weight:700}
+.metric .memory{font-weight:400;min-width:90px}
+td.subtle{color:var(--muted)}
+td.numeric{text-align:right;font-variant-numeric:tabular-nums}
+.empty{color:var(--muted);margin:16px 0}
+#message{margin:14px 0 0;color:var(--warn);font-size:14px}
+#floating-notice{max-width:680px;margin:40px auto;color:var(--muted)}
+#floating-notice button{margin-top:14px}
+[hidden]{display:none!important}
+@media(max-width:900px){body{padding:20px}.card{padding:20px 18px}td,th{padding-right:8px;padding-left:8px}.metric{gap:9px}.metric .track{width:70px}}
+@media(max-width:620px){body{padding:18px 14px}.providers{grid-template-columns:1fr;gap:32px}.controls small{margin-left:0;width:100%}header{gap:12px}#clock{margin-left:0;width:100%}.gpu-card{margin-top:36px}}
+@media(prefers-reduced-motion:reduce){.fill{transition:none}}
+</style>
+</head>
+<body>
+<div id="floating-notice" hidden>The monitor is in its floating window.<br><button id="bring-back">Bring back</button></div>
+<main id="app">
+<header><h1>USAGE</h1><span id="status" role="status">Connecting…</span><time id="clock"></time></header>
+<section id="providers" class="providers" aria-label="AI usage"></section>
+<section class="card gpu-card" aria-label="GPU usage">
+<h2 id="gpu-title">GPUs</h2>
+<div class="table-scroll"><table><thead><tr><th scope="col">GPU</th><th scope="col">Utilization</th><th scope="col">VRAM · GiB</th><th scope="col">Temp</th><th scope="col">Power</th><th scope="col">Users</th></tr></thead><tbody id="gpu-rows"></tbody></table></div>
+<p id="gpu-empty" class="empty">Reading GPUs…</p>
+</section>
+<nav class="controls" aria-label="Dashboard controls">
+<button id="refresh" title="Refresh (r)">r Refresh</button>
+<button id="mode" title="Used or remaining quota (m)">m Used</button>
+<button id="window" title="Token time window (t)">t 5h</button>
+<button id="float" title="Open a movable, resizable floating window (d)">Float</button>
+<small id="interval">Auto 2s · KST</small>
+</nav>
+<p id="message" role="status" hidden></p>
+</main>
+<script>
+"use strict";
+const app = document.getElementById("app");
+const providersNode = document.getElementById("providers");
+const rowsNode = document.getElementById("gpu-rows");
+const gpuTitle = document.getElementById("gpu-title");
+const emptyNode = document.getElementById("gpu-empty");
+const statusNode = document.getElementById("status");
+const clockNode = document.getElementById("clock");
+const intervalNode = document.getElementById("interval");
+const messageNode = document.getElementById("message");
+const modeButton = document.getElementById("mode");
+const windowButton = document.getElementById("window");
+const refreshButton = document.getElementById("refresh");
+const floatButton = document.getElementById("float");
+const floatingNotice = document.getElementById("floating-notice");
+const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+const dateFormat = new Intl.DateTimeFormat("en-US", {timeZone:"Asia/Seoul",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+const clockFormat = new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Seoul",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+let snapshot = null;
+let remaining = false;
+let windowIndex = 0;
+let initialized = false;
+let floating = null;
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function showMessage(text) {
+  messageNode.textContent = text;
+  messageNode.hidden = !text;
+}
+function count(value) {
+  const amount = Number(value) || 0;
+  if (amount >= 1e9) return (amount / 1e9).toFixed(2) + "B";
+  if (amount >= 1e6) return (amount / 1e6).toFixed(2) + "M";
+  if (amount >= 1e3) return (amount / 1e3).toFixed(1) + "K";
+  return String(amount);
+}
+function percent(value) { return typeof value === "number" && Number.isFinite(value) ? value : null; }
+function meter(value, color) {
+  const track = element("div", "track");
+  track.setAttribute("role", "meter");
+  track.setAttribute("aria-label", "Usage");
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  const amount = percent(value);
+  if (amount !== null) track.setAttribute("aria-valuenow", String(Math.max(0, Math.min(100, amount))));
+  const fill = element("div", "fill");
+  fill.style.width = Math.max(0, Math.min(100, amount || 0)) + "%";
+  if (color) fill.style.background = color;
+  track.append(fill);
+  return track;
+}
+function resetText(value) {
+  if (percent(value) === null) return "Reset time unavailable";
+  const parts = Object.fromEntries(dateFormat.formatToParts(new Date(value * 1000)).map(part => [part.type, part.value]));
+  const seconds = Math.max(0, Math.floor(value - Date.now() / 1000));
+  const countdown = seconds === 0 ? "due" : seconds >= 86400
+    ? Math.floor(seconds / 86400) + "d " + Math.floor(seconds % 86400 / 3600) + "h"
+    : seconds >= 3600 ? Math.floor(seconds / 3600) + "h " + String(Math.floor(seconds % 3600 / 60)).padStart(2, "0") + "m"
+    : Math.floor(seconds / 60) + "m " + String(seconds % 60).padStart(2, "0") + "s";
+  return parts.month + "/" + parts.day + " " + parts.hour + ":" + parts.minute + " KST · " + countdown;
+}
+function renderProviders() {
+  providersNode.replaceChildren();
+  for (const provider of snapshot.providers) {
+    const card = element("article", "card provider");
+    card.style.setProperty("--accent", provider.key === "claude" ? "var(--claude)" : "var(--codex)");
+    card.append(element("h2", "", provider.name));
+    card.append(element("p", "details", [provider.plan, provider.active_model].filter(Boolean).join(" · ") || "No recent activity"));
+    const quotas = [provider.primary_quota, provider.secondary_quota, ...(provider.extra_quotas || [])].filter(Boolean);
+    for (const quota of quotas) {
+      const block = element("div", "quota");
+      const label = element("div", "quota-label");
+      const used = percent(quota.used_percent);
+      const value = remaining && used !== null ? Math.max(0, 100 - used) : used;
+      const color = used >= 90 ? "var(--danger)" : used >= 70 ? "var(--warn)" : null;
+      const number = element("strong", "", value === null ? "—" : value.toFixed(1) + "%");
+      if (color) number.style.color = color;
+      label.append(element("span", "", quota.label), number);
+      block.append(label, meter(value, color), element("div", "reset", resetText(quota.resets_at)));
+      card.append(block);
+    }
+    const windowName = ["5h", "24h", "7d"][windowIndex];
+    const bucket = provider["tokens_" + windowName];
+    const activity = element("div", "activity");
+    activity.append(document.createTextNode(windowName + " tokens  "), element("strong", "", count(bucket.total)), document.createTextNode("  ·  " + bucket.turns.toLocaleString() + " turns"));
+    let note = snapshot.offline ? "Local logs only" : provider.quota_note || (quotas.length ? provider.quota_source === "api" ? "Usage API" : "Session logs" : "Quota unavailable");
+    if (provider.active_procs) note += " · " + provider.active_procs + " active";
+    card.append(activity, element("div", "source", note));
+    providersNode.append(card);
+  }
+}
+function metric(value, label, memory) {
+  const node = element("div", "metric");
+  node.append(meter(value, memory && value >= 90 ? "var(--warn)" : "var(--gpu)"), element("b", memory ? "memory" : "", label));
+  return node;
+}
+function renderGpu() {
+  rowsNode.replaceChildren();
+  const gpus = snapshot.gpu && snapshot.gpu.gpus;
+  const available = Array.isArray(gpus) && gpus.length > 0;
+  emptyNode.hidden = available;
+  emptyNode.textContent = snapshot.gpu_error || (snapshot.gpu ? "No NVIDIA GPUs found" : "Reading GPUs…");
+  gpuTitle.textContent = "GPUs";
+  if (!available) return;
+  const shared = gpus.every(gpu => gpu.name === gpus[0].name);
+  gpuTitle.textContent = "GPUs  ·  " + gpus.length + (shared ? " × " + gpus[0].name.replace(/^NVIDIA /, "") : "");
+  for (const gpu of gpus) {
+    const row = element("tr");
+    const id = element("td", "", String(gpu.index).padStart(2, "0"));
+    id.title = gpu.name;
+    const load = percent(gpu["utilization.gpu"]);
+    const used = percent(gpu["memory.used"]);
+    const total = percent(gpu["memory.total"]);
+    const memory = used !== null && total > 0 ? 100 * used / total : null;
+    const utilizationCell = element("td");
+    utilizationCell.append(metric(load, load === null ? "—" : load.toFixed(0) + "%", false));
+    const memoryCell = element("td");
+    memoryCell.append(metric(memory, memory === null ? "—" : (used / 1024).toFixed(1) + "/" + (total / 1024).toFixed(1), true));
+    const temp = element("td", "numeric subtle", gpu["temperature.gpu"] == null ? "—" : gpu["temperature.gpu"] + "°C");
+    if (gpu["temperature.gpu"] >= 80) temp.style.color = "var(--warn)";
+    const power = element("td", "numeric subtle", gpu["power.draw"] == null ? "—" : gpu["power.draw"] + " W");
+    const users = gpu.users ? Object.entries(gpu.users).sort((a,b) => b[1] - a[1]).map(([name,count]) => name + (count > 1 ? "×" + count : "")).join("  ") || "idle" : "—";
+    row.append(id, utilizationCell, memoryCell, temp, power, element("td", "subtle", users));
+    rowsNode.append(row);
+  }
+}
+function render() {
+  if (!snapshot) return;
+  renderProviders();
+  renderGpu();
+  modeButton.textContent = "m " + (remaining ? "Left" : "Used");
+  modeButton.setAttribute("aria-pressed", String(remaining));
+  windowButton.textContent = "t " + ["5h","24h","7d"][windowIndex];
+  intervalNode.textContent = "Auto " + snapshot.interval + "s · KST";
+}
+let inFlight = false;
+async function load() {
+  if (inFlight) return;
+  inFlight = true;
+  try {
+    const response = await fetch(base + "api/snapshot", {cache:"no-store"});
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const data = await response.json();
+    if (!initialized) {
+      remaining = data.remaining;
+      windowIndex = Math.max(0, ["5h","24h","7d"].indexOf(data.window));
+      initialized = true;
+    }
+    snapshot = data;
+    statusNode.textContent = snapshot.offline ? "○ OFFLINE" : "● LIVE";
+    statusNode.style.color = snapshot.offline ? "var(--muted)" : "var(--gpu)";
+    render();
+    showMessage("");
+  } catch {
+    statusNode.textContent = "○ DISCONNECTED";
+    statusNode.style.color = "var(--warn)";
+    showMessage("Connection lost. Restart usage --web if the monitor service has stopped.");
+  } finally { inFlight = false; }
+}
+async function refresh() {
+  refreshButton.disabled = true;
+  try {
+    const response = await fetch(base + "api/refresh", {method:"POST"});
+    if (!response.ok) throw new Error("Refresh failed");
+    await load();
+  } catch { showMessage("Unable to refresh. Check the monitor connection."); }
+  finally { refreshButton.disabled = false; }
+}
+function toggleMode() { remaining = !remaining; render(); }
+function changeWindow() { windowIndex = (windowIndex + 1) % 3; render(); }
+async function floatWindow() {
+  if (floating && !floating.closed) { floating.close(); return; }
+  try {
+    if ("documentPictureInPicture" in window) {
+      floating = await window.documentPictureInPicture.requestWindow({width:720,height:800});
+      floating.document.title = "usage";
+      for (const style of document.querySelectorAll("style")) floating.document.head.append(style.cloneNode(true));
+      floating.document.body.append(app);
+      floatingNotice.hidden = false;
+      floatButton.textContent = "Return";
+      floating.addEventListener("keydown", shortcut);
+      floating.addEventListener("pagehide", () => {
+        document.body.append(app);
+        floatingNotice.hidden = true;
+        floatButton.textContent = "Float";
+        floating = null;
+      }, {once:true});
+    } else {
+      const width = Math.min(740, screen.availWidth - 40);
+      const height = Math.min(880, screen.availHeight - 60);
+      const popup = window.open(location.href, "usage-monitor", "popup=yes,resizable=yes,scrollbars=yes,width=" + width + ",height=" + height + ",left=" + Math.max(0,screen.availWidth - width - 20) + ",top=20");
+      if (!popup) showMessage("Allow pop-ups for this dashboard to open a separate window.");
+      else popup.focus();
+    }
+  } catch { showMessage("Unable to float this window. Open the dashboard in a regular browser tab and try again."); }
+}
+function shortcut(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
+  const action = {r:refresh,m:toggleMode,t:changeWindow,d:floatWindow}[event.key.toLowerCase()];
+  if (action) { event.preventDefault(); action(); }
+}
+refreshButton.addEventListener("click", refresh);
+modeButton.addEventListener("click", toggleMode);
+windowButton.addEventListener("click", changeWindow);
+floatButton.addEventListener("click", floatWindow);
+document.getElementById("bring-back").addEventListener("click", () => { if (floating) floating.close(); });
+window.addEventListener("keydown", shortcut);
+clockNode.textContent = clockFormat.format(new Date()) + " KST";
+setInterval(() => {clockNode.textContent = clockFormat.format(new Date()) + " KST";}, 1000);
+(async function poll() { await load(); setTimeout(poll, Math.max(500, (snapshot ? snapshot.interval : 2) * 1000)); })();
+</script>
+</body>
+</html>

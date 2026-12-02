@@ -1,5 +1,5 @@
+mod browser;
 mod data;
-mod dock;
 mod gpu;
 mod ui;
 
@@ -40,10 +40,14 @@ pub struct Args {
     window: String,
     #[arg(short = 'i', long, default_value = "2")]
     interval: f64,
-    #[arg(long, help = "Start a resizable top-right tmux monitor")]
-    dock: bool,
+    #[arg(
+        long,
+        alias = "dock",
+        help = "Open the dashboard in a separate browser window"
+    )]
+    web: bool,
     #[arg(long, hide = true)]
-    compact: bool,
+    serve: bool,
     #[arg(long, hide = true)]
     gpu_worker: bool,
 }
@@ -61,8 +65,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !args.interval.is_finite() || args.interval < 0.5 {
         return Err("--interval must be at least 0.5 seconds".into());
     }
-    if args.dock && !dock::in_tmux() {
-        dock::outside(&args)?;
+    if args.serve {
+        browser::serve(&args)?;
+        return Ok(());
+    }
+    if args.web {
+        browser::launch(&args)?;
         return Ok(());
     }
     if args.once || args.json || !io::stdout().is_terminal() || !io::stdin().is_terminal() {
@@ -109,7 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = interactive(&mut terminal, &mut args);
     ratatui::restore();
     if result? {
-        dock::outside(&args)?;
+        browser::launch(&args)?;
     }
     Ok(())
 }
@@ -126,11 +134,21 @@ fn window_index(window: &str) -> usize {
         _ => 0,
     }
 }
-fn interactive(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    args: &mut Args,
-) -> io::Result<bool> {
-    let (tx, rx) = mpsc::channel();
+struct Workers {
+    rx: mpsc::Receiver<Update>,
+    ai_tx: mpsc::SyncSender<()>,
+    gpu_tx: mpsc::SyncSender<()>,
+    api_tx: mpsc::SyncSender<()>,
+}
+impl Workers {
+    fn refresh(&self) {
+        let _ = self.ai_tx.try_send(());
+        let _ = self.gpu_tx.try_send(());
+        let _ = self.api_tx.try_send(());
+    }
+}
+fn start_workers(args: &Args) -> Workers {
+    let (tx, rx) = mpsc::sync_channel(4);
     let interval = Duration::from_secs_f64(args.interval);
     let (ai_tx, ai_rx) = mpsc::sync_channel::<()>(1);
     let (gpu_tx, gpu_rx) = mpsc::sync_channel::<()>(1);
@@ -201,22 +219,27 @@ fn interactive(
             }
         });
     }
+    Workers {
+        rx,
+        ai_tx,
+        gpu_tx,
+        api_tx,
+    }
+}
+fn interactive(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    args: &mut Args,
+) -> io::Result<bool> {
+    let workers = start_workers(args);
     let mut providers = vec![Provider::new("claude"), Provider::new("codex")];
     let mut apis = vec![];
     let mut gpu = Value::Null;
     let mut offset = 0u16;
     let mut window = window_index(&args.window);
-    let mut notice = String::new();
-    if args.dock && dock::in_tmux() {
-        match dock::inside() {
-            Ok(()) => args.compact = true,
-            Err(e) => notice = e.to_string(),
-        }
-    }
     let mut last_draw = Instant::now() - Duration::from_secs(2);
     let mut dirty = true;
     loop {
-        for update in rx.try_iter() {
+        for update in workers.rx.try_iter() {
             match update {
                 Update::Ai(value) => providers = value,
                 Update::Gpu(value) => gpu = value,
@@ -255,15 +278,11 @@ fn interactive(
                     }
                 }
                 let keys = if area.width < 70 {
-                    "q Quit  r m t  d Dock  z Zoom"
+                    "q Quit  r m t  d Browser"
                 } else {
-                    "q Quit   r Refresh   m Used/Left   t Tokens   d Dock   z Zoom"
+                    "q Quit   r Refresh   m Used/Left   t Tokens   d Browser"
                 };
-                let footer = if notice.is_empty() {
-                    format!("{keys}  j/k Scroll")
-                } else {
-                    notice.clone()
-                };
+                let footer = format!("{keys}  j/k Scroll");
                 frame.render_widget(
                     Paragraph::new(Line::from(footer)).style(Style::default().fg(Color::Gray)),
                     ratatui::layout::Rect::new(0, area.height.saturating_sub(1), area.width, 1),
@@ -277,47 +296,24 @@ fn interactive(
         }
         dirty = true;
         match event::read()? {
-            Event::Key(key) if key.kind == KeyEventKind::Press => {
-                notice.clear();
-                match key.code {
-                    KeyCode::Char('q') => return Ok(false),
-                    KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        return Ok(false)
-                    }
-                    KeyCode::Char('r') => {
-                        let _ = ai_tx.try_send(());
-                        let _ = gpu_tx.try_send(());
-                        let _ = api_tx.try_send(());
-                    }
-                    KeyCode::Char('m') => args.remaining = !args.remaining,
-                    KeyCode::Char('t') => {
-                        window = (window + 1) % 3;
-                        args.window = ["5h", "24h", "7d"][window].into();
-                    }
-                    KeyCode::Char('j') | KeyCode::Down => offset = offset.saturating_add(1),
-                    KeyCode::Char('k') | KeyCode::Up => offset = offset.saturating_sub(1),
-                    KeyCode::Char('z') => {
-                        if let Err(error) = dock::zoom() {
-                            notice = error.to_string();
-                        }
-                    }
-                    KeyCode::Char('d') => {
-                        if !dock::available() {
-                            notice = "Install tmux to dock the monitor".into();
-                        } else if args.compact && dock::in_tmux() {
-                            notice = "Docked · z zoom · drag borders to resize".into();
-                        } else if dock::in_tmux() {
-                            match dock::inside() {
-                                Ok(()) => args.compact = true,
-                                Err(error) => notice = error.to_string(),
-                            }
-                        } else {
-                            return Ok(true);
-                        }
-                    }
-                    _ => {}
+            Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
+                KeyCode::Char('q') => return Ok(false),
+                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    return Ok(false)
                 }
-            }
+                KeyCode::Char('r') => {
+                    workers.refresh();
+                }
+                KeyCode::Char('m') => args.remaining = !args.remaining,
+                KeyCode::Char('t') => {
+                    window = (window + 1) % 3;
+                    args.window = ["5h", "24h", "7d"][window].into();
+                }
+                KeyCode::Char('j') | KeyCode::Down => offset = offset.saturating_add(1),
+                KeyCode::Char('k') | KeyCode::Up => offset = offset.saturating_sub(1),
+                KeyCode::Char('d') => return Ok(true),
+                _ => {}
+            },
             Event::Resize(_, _) => {
                 terminal.autoresize()?;
                 terminal.clear()?;

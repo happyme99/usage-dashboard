@@ -58,8 +58,10 @@ fn countdown(at: Option<f64>) -> String {
         "due".into()
     } else if seconds >= 86400 {
         format!("{}d {}h", seconds / 86400, seconds % 86400 / 3600)
-    } else {
+    } else if seconds >= 3600 {
         format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60)
+    } else {
+        format!("{}m {:02}s", seconds / 60, seconds % 60)
     }
 }
 fn meter(value: Option<f64>, width: usize, color: Color) -> Vec<Span<'static>> {
@@ -75,18 +77,23 @@ fn provider(
     index: usize,
     window: usize,
     remaining: bool,
-    compact: bool,
 ) -> Vec<Line<'static>> {
-    let inner = width.saturating_sub(4) as usize;
+    let padding = if width >= 50 { 2 } else { 1 };
+    let inner = width.saturating_sub(2 + 2 * padding) as usize;
+    let details = [p.plan.as_str(), p.active_model.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     let mut lines = vec![Line::styled(
-        format!("{} · {}", p.plan, p.active_model)
-            .trim_matches([' ', '·'])
-            .to_string(),
+        if details.is_empty() {
+            "No recent activity".into()
+        } else {
+            details
+        },
         MUTED,
     )];
-    if !compact {
-        lines.push(Line::default());
-    }
+    lines.push(Line::default());
     for quota in [&p.primary_quota, &p.secondary_quota]
         .into_iter()
         .filter_map(Option::as_ref)
@@ -104,44 +111,26 @@ fn provider(
             n if n >= 70.0 => Color::Rgb(255, 209, 132),
             _ => accent(index),
         };
-        let label = if compact {
-            quota.label.split_whitespace().next().unwrap_or("")
-        } else {
-            &quota.label
-        };
-        if compact {
-            lines.push(Line::from(vec![
-                Span::raw(format!("{label} ")),
-                Span::styled(pct(value), bold(color)),
-                Span::styled(
-                    quota
-                        .resets_at
-                        .map(|at| format!(" · {} KST", kst(at, "%m/%d %H:%M")))
-                        .unwrap_or_else(|| " · reset unknown".into()),
-                    MUTED,
-                ),
-            ]));
-        } else {
-            if lines.len() > 2 {
-                lines.push(Line::default());
-            }
-            lines.push(Line::from(vec![
-                Span::raw(format!(
-                    "{}{}",
-                    label,
-                    " ".repeat(inner.saturating_sub(label.len() + pct(value).len()))
-                )),
-                Span::styled(pct(value), bold(color)),
-            ]));
-            lines.push(Line::from(meter(value, inner, color)));
-            lines.push(Line::styled(reset_line(quota), MUTED));
+        let label = &quota.label;
+        if lines.len() > 2 {
+            lines.push(Line::default());
         }
+        lines.push(Line::from(vec![
+            Span::raw(format!(
+                "{}{}",
+                label,
+                " ".repeat(inner.saturating_sub(label.len() + pct(value).len()))
+            )),
+            Span::styled(pct(value), bold(color)),
+        ]));
+        lines.push(Line::from(meter(value, inner, color)));
+        lines.push(Line::styled(reset_line(quota), MUTED));
     }
     lines.push(Line::default());
     lines.push(Line::from(vec![
         Span::styled(format!("{} tokens  ", ["5h", "24h", "7d"][window]), MUTED),
         Span::styled(tokens(p.bucket(window).total), bold(accent(index))),
-        Span::styled(format!(" · {} turns", p.bucket(window).turns), MUTED),
+        Span::styled(format!("  ·  {} turns", p.bucket(window).turns), MUTED),
     ]));
     lines
 }
@@ -156,6 +145,7 @@ fn panel(
     lines: Vec<Line<'static>>,
     area: Rect,
     buffer: &mut Buffer,
+    padding: u16,
 ) {
     let block = Block::default()
         .borders(Borders::ALL)
@@ -163,8 +153,15 @@ fn panel(
         .border_style(Style::default().fg(EDGE))
         .style(Style::default().fg(TEXT).bg(BACK))
         .title(title)
-        .title_bottom(Line::styled(note.to_string(), MUTED))
-        .padding(ratatui::widgets::Padding::horizontal(1));
+        .title_bottom(Line::styled(
+            if note.is_empty() {
+                String::new()
+            } else {
+                format!("─ {note} ")
+            },
+            MUTED,
+        ))
+        .padding(ratatui::widgets::Padding::horizontal(padding));
     Paragraph::new(lines).block(block).render(area, buffer);
 }
 pub fn content(
@@ -175,9 +172,8 @@ pub fn content(
     window: usize,
     args: &crate::Args,
 ) -> Buffer {
-    let (remaining, offline, interval, compact) =
-        (args.remaining, args.offline, args.interval, args.compact);
-    let paired = width >= 68 && !compact;
+    let (remaining, offline, interval) = (args.remaining, args.offline, args.interval);
+    let paired = width >= 68;
     let card_width = if paired {
         width.saturating_sub(2) / 2
     } else {
@@ -186,7 +182,7 @@ pub fn content(
     let cards: Vec<_> = providers
         .iter()
         .enumerate()
-        .map(|(i, p)| provider(p, card_width, i, window, remaining, compact))
+        .map(|(i, p)| provider(p, card_width, i, window, remaining))
         .collect();
     let height = cards.iter().map(|c| c.len() as u16 + 2).max().unwrap_or(5);
     let provider_height = if paired {
@@ -197,27 +193,45 @@ pub fn content(
     let gpus = gpu["gpus"].as_array();
     let gpu_height = gpus.map(|g| g.len() as u16 + 4).unwrap_or(4);
     let mut buffer = Buffer::empty(Rect::new(0, 0, width, 2 + provider_height + 1 + gpu_height));
-    let mode = if offline { "○ OFFLINE" } else { "● LIVE" };
-    let header = Line::from(vec![
-        Span::styled(" USAGE  ", bold(TEXT)),
-        Span::styled(mode, GPU),
+    let mut header = Line::from(vec![
+        Span::styled(" USAGE", bold(TEXT)),
         Span::styled(
-            format!(
-                " · {} · Auto {interval}s · {}",
-                if remaining { "LEFT" } else { "USED" },
-                kst(now(), "%H:%M:%S KST")
-            ),
-            MUTED,
+            if offline {
+                "  ○ OFFLINE"
+            } else {
+                "  ● LIVE"
+            },
+            if offline { MUTED } else { GPU },
         ),
     ]);
+    if width >= 68 {
+        header.push_span(Span::styled(
+            if remaining {
+                "  ·  Quota left"
+            } else {
+                "  ·  Quota used"
+            },
+            MUTED,
+        ));
+    }
+    let clock = format!("{} · Auto {interval}s", kst(now(), "%H:%M:%S KST"));
+    header.push_span(Span::raw(" ".repeat(
+        (width as usize).saturating_sub(header.width() + clock.len() + 1),
+    )));
+    header.push_span(Span::styled(clock, MUTED));
     Paragraph::new(header).render(Rect::new(0, 0, width, 1), &mut buffer);
     let mut y = 2;
-    for (i, (p, lines)) in providers.iter().zip(cards).enumerate() {
+    for (i, (p, mut lines)) in providers.iter().zip(cards).enumerate() {
         let h = if paired {
             height
         } else {
             lines.len() as u16 + 2
         };
+        if paired {
+            while lines.len() < height.saturating_sub(2) as usize {
+                lines.insert(lines.len().saturating_sub(1), Line::default());
+            }
+        }
         let area = Rect::new(
             if paired {
                 i as u16 * (card_width + 2)
@@ -228,21 +242,25 @@ pub fn content(
             card_width,
             h,
         );
-        let note = if p.quota_note.is_empty() {
-            if p.quota_source == "api" {
-                "Usage API"
-            } else {
-                "Session logs"
-            }
+        let mut note = if !p.quota_note.is_empty() {
+            p.quota_note.clone()
+        } else if p.primary_quota.is_none() && p.secondary_quota.is_none() {
+            "Quota unavailable".into()
+        } else if p.quota_source == "api" {
+            "Usage API".into()
         } else {
-            &p.quota_note
+            "Session logs".into()
         };
+        if p.active_procs > 0 {
+            note.push_str(&format!(" · {} active", p.active_procs));
+        }
         panel(
-            Line::styled(format!(" {} ", p.name), bold(accent(i))),
-            note,
+            Line::styled(format!("─ {} ", p.name), bold(accent(i))),
+            &note,
             lines,
             area,
             &mut buffer,
+            if card_width >= 50 { 2 } else { 1 },
         );
         if !paired {
             y += h + 1;
@@ -250,31 +268,50 @@ pub fn content(
     }
     y = 2 + provider_height + 1;
     let mut lines = vec![];
-    let mut title = " GPUs ".to_string();
+    let mut title = "─ GPUs ".to_string();
     if let Some(gpus) = gpus {
-        title = format!(" GPUs · {} ", gpus.len());
+        title = format!("─ GPUs  ·  {} ", gpus.len());
         let wide = width >= 100;
-        let owners = width >= 60;
-        let bar_width = if wide {
-            ((width as usize).saturating_sub(70) / 2).min(24)
-        } else {
-            ((width as usize).saturating_sub(52) / 2).clamp(3, 10)
-        };
+        let owners = width >= 72;
+        let mut bar_width =
+            ((width as usize).saturating_sub(if wide { 80 } else { 65 }) / 2).clamp(5, 24);
         let model = gpus
             .first()
             .and_then(|g| g["name"].as_str())
             .unwrap_or("NVIDIA");
         if gpus.iter().all(|g| g["name"] == model) && width >= 48 {
             title = format!(
-                " GPUs · {} × {} ",
+                "─ GPUs  ·  {} × {} ",
                 gpus.len(),
                 model.trim_start_matches("NVIDIA ")
             );
         }
+        let shared_model = gpus.iter().all(|g| g["name"] == model);
+        if !shared_model {
+            bar_width = bar_width.saturating_sub(8).max(4);
+        }
         let load_width = if width >= 55 { bar_width } else { 0 } + 8;
         let memory_width = if width >= 66 { bar_width } else { 0 } + 13;
+        let device_heading = if shared_model {
+            ""
+        } else {
+            "Device            "
+        };
+        let fixed = 4
+            + device_heading.len()
+            + load_width
+            + memory_width
+            + 4
+            + if wide { 7 } else { 0 }
+            + if owners { 19 } else { 0 };
+        let gap = (width as usize)
+            .saturating_sub(if wide { 6 } else { 4 })
+            .saturating_sub(fixed)
+            / 2;
+        let load_width = load_width + gap;
+        let memory_width = memory_width + gap;
         let mut headings = format!(
-            "{:<4}{:<load_width$}{:<memory_width$}{:>4}",
+            "{:<4}{device_heading}{:<load_width$}{:<memory_width$}{:>4}",
             "GPU", "Utilization", "VRAM · GiB", "Temp"
         );
         if wide {
@@ -299,6 +336,16 @@ pub fn content(
                 format!("{:02}  ", gpu["index"].as_u64().unwrap_or(0)),
                 bold(TEXT),
             )];
+            if !shared_model {
+                let name = gpu["name"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim_start_matches("NVIDIA ");
+                spans.push(Span::styled(
+                    format!("{:<18}", name.chars().take(16).collect::<String>()),
+                    MUTED,
+                ));
+            }
             if width >= 55 {
                 spans.extend(meter(gpu["utilization.gpu"].as_f64(), bar_width, GPU));
             }
@@ -309,12 +356,13 @@ pub fn content(
                     .map(|n| format!("{n}%"))
                     .unwrap_or_else(|| "—".into())
             )));
+            spans.push(Span::raw(" ".repeat(gap)));
             if width >= 66 {
                 spans.extend(meter(
                     memory,
                     bar_width,
                     if memory.unwrap_or(0.0) >= 90.0 {
-                        Color::Yellow
+                        Color::Rgb(255, 209, 132)
                     } else {
                         GPU
                     },
@@ -325,6 +373,7 @@ pub fn content(
                 .map(|(u, t)| format!("{:.1}/{:.1}", u / 1024.0, t / 1024.0))
                 .unwrap_or_else(|| "—".into());
             spans.push(Span::raw(format!(" {:>9}   ", memory_label)));
+            spans.push(Span::raw(" ".repeat(gap)));
             spans.push(Span::styled(
                 format!(
                     "{:>4}",
@@ -382,13 +431,14 @@ pub fn content(
         lines,
         Rect::new(0, y, width, gpu_height),
         &mut buffer,
+        if width >= 100 { 2 } else { 1 },
     );
     buffer
 }
 #[cfg(test)]
 mod tests {
     #[test]
-    fn narrow_and_docked_layouts_keep_quotas_and_gpu_values() {
+    fn responsive_layout_keeps_quotas_and_gpu_values() {
         use crate::data::{Provider, Quota};
         use clap::Parser;
         use serde_json::json;
@@ -402,19 +452,16 @@ mod tests {
         let gpu = json!({"gpus":[{"index":0,"name":"NVIDIA Test","memory.used":1024,
             "memory.total":2048,"utilization.gpu":42,"temperature.gpu":60,"users":{}}]});
         for width in [40, 55, 80, 120] {
-            for compact in [false, true] {
-                let mut args = crate::Args::parse_from(["usage"]);
-                args.compact = compact;
-                let buffer = super::content(&[provider.clone()], &gpu, "", width, 0, &args);
-                let text = buffer
-                    .content
-                    .iter()
-                    .map(|c| c.symbol())
-                    .collect::<String>();
-                assert!(text.contains("42.0%"));
-                assert!(text.contains("12/03 03:15 KST"));
-                assert!(text.contains("1.0/2.0"));
-            }
+            let args = crate::Args::parse_from(["usage"]);
+            let buffer = super::content(&[provider.clone()], &gpu, "", width, 0, &args);
+            let text = buffer
+                .content
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>();
+            assert!(text.contains("42.0%"));
+            assert!(text.contains("12/03 03:15 KST"));
+            assert!(text.contains("1.0/2.0"));
         }
     }
     #[test]
