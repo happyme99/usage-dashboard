@@ -42,7 +42,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-When there is room below the GPUs, the interactive terminal shows an ambient 3D view of the EGFR–gefitinib complex ([PDB 2ITY](https://www.rcsb.org/structure/2ITY)), with depth shading and a ligand close-up inspired by [Mol*](https://molstar.org/). It stays out of the VS Code sidebar and browser monitor. The bundled coordinates work offline; see [data provenance](assets/README.md). Resize the terminal to reveal it; quota and GPU rows always take priority.
+The molecular binding animation appears below the GPUs: `usage` draws a terminal adaptation when space is available, while `usage --web` embeds the Canvas banner. Both use an eight-second approach, binding, pulse, and release loop. The VS Code sidebar opened with `d` omits the animation. Quota and GPU rows always take priority in the terminal.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 
@@ -60,7 +60,7 @@ usage --web            # Optional standalone browser view
 
 NVML runs in a persistent worker with a 6-second timeout. Session logs are read incrementally, including handling partial writes, truncation, and file replacement.
 
-## Standalone Canvas banner
+## Canvas banner
 
 Open [web/molecular-banner.html](web/molecular-banner.html) directly in a browser. This self-contained, dependency-free concept keeps a **1104 × 258** aspect ratio and loops through approach, binding, two subtle contact pulses, and release in **8 seconds**. It uses simplified geometry, supports pause and reduced motion, and stops rendering while its tab is hidden.
 

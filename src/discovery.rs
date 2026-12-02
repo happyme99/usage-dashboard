@@ -2,257 +2,297 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Modifier, Style},
-    text::{Line, Span},
+    text::Line,
     widgets::{
         canvas::{Canvas, Circle, Line as Bond, Points},
         Block, BorderType, Borders, Widget,
     },
 };
-use serde::Deserialize;
 use std::sync::OnceLock;
 
 type Point = [f64; 3];
-const SURFACE: Color = Color::Rgb(22, 28, 38);
-const EDGE: Color = Color::Rgb(54, 65, 82);
-const MUTED: Color = Color::Rgb(147, 159, 178);
-const GOLD: Color = Color::Rgb(255, 208, 130);
-
-#[derive(Deserialize)]
-struct Structure {
-    backbone: Vec<[f64; 4]>,
-    links: Vec<[usize; 2]>,
-    ligand: Vec<[f64; 4]>,
-    bonds: Vec<[usize; 2]>,
+const W: f64 = 1104.0;
+const H: f64 = 258.0;
+const ANCHOR: Point = [104.0, -3.0, 12.0];
+const BACK: Color = Color::Rgb(22, 28, 38);
+const GOLD: Color = Color::Rgb(250, 207, 131);
+struct Scene {
+    protein: Vec<(Point, f64)>,
+    atoms: Vec<Point>,
+    bonds: Vec<(usize, usize)>,
+    contacts: Vec<(usize, usize)>,
 }
-struct Model {
-    structure: Structure,
-    ribbon: Vec<(Point, usize)>,
-    center: Point,
-    radius: f64,
-    ligand_center: Point,
-    ligand_radius: f64,
+#[derive(Debug, PartialEq)]
+struct State {
+    phase: f64,
+    travel: f64,
+    contact: f64,
+    pulse: f64,
+    label: &'static str,
 }
-fn bounds(points: &[[f64; 4]]) -> (Point, f64) {
-    let center = std::array::from_fn(|axis| {
-        points.iter().map(|p| p[axis]).sum::<f64>() / points.len() as f64
-    });
-    let radius = points
-        .iter()
-        .map(|p| {
-            (0..3)
-                .map(|i| (p[i] - center[i]).powi(2))
-                .sum::<f64>()
-                .sqrt()
-        })
-        .fold(0.0, f64::max);
-    (center, radius)
+fn smooth(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
-fn model() -> &'static Model {
-    static MODEL: OnceLock<Model> = OnceLock::new();
-    MODEL.get_or_init(|| {
-        let structure: Structure = serde_json::from_str(include_str!("../assets/2ity.json"))
-            .expect("bundled 2ITY coordinates");
-        let (center, radius) = bounds(&structure.backbone);
-        let (ligand_center, ligand_radius) = bounds(&structure.ligand);
-        let mut ribbon = Vec::new();
-        for &[a, b] in &structure.links {
-            let indices = [
-                a.saturating_sub(1),
-                a,
-                b,
-                (b + 1).min(structure.backbone.len() - 1),
-            ];
-            let p = indices.map(|i| structure.backbone[i]);
-            // Smooth the C-alpha trace into a narrow ribbon; keep gaps unconnected.
-            for step in 0..6 {
-                let t = step as f64 / 6.0;
-                let point: Point = std::array::from_fn(|i| {
-                    0.5 * (2.0 * p[1][i]
-                        + (-p[0][i] + p[2][i]) * t
-                        + (2.0 * p[0][i] - 5.0 * p[1][i] + 4.0 * p[2][i] - p[3][i]) * t * t
-                        + (-p[0][i] + 3.0 * p[1][i] - 3.0 * p[2][i] + p[3][i]) * t * t * t)
-                });
-                let tangent: Point = std::array::from_fn(|i| p[2][i] - p[0][i]);
-                let bend: Point = std::array::from_fn(|i| p[3][i] - p[1][i]);
-                let normal = [
-                    tangent[1] * bend[2] - tangent[2] * bend[1],
-                    tangent[2] * bend[0] - tangent[0] * bend[2],
-                    tangent[0] * bend[1] - tangent[1] * bend[0],
-                ];
-                let length = normal.iter().map(|v| v * v).sum::<f64>().sqrt().max(0.001);
-                let kind = structure.backbone[a][3] as usize;
-                let width = [0.25, 1.1, 1.5][kind];
-                for band in -2..=2 {
-                    ribbon.push((
-                        std::array::from_fn(|i| {
-                            point[i] + normal[i] / length * width * band as f64 / 2.0
-                        }),
-                        kind,
-                    ));
+fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+fn mix(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+fn state(seconds: f64) -> State {
+    let phase = seconds.rem_euclid(8.0) / 8.0;
+    let travel = if phase < 0.15 {
+        0.0
+    } else if phase < 0.43 {
+        ease((phase - 0.15) / 0.28)
+    } else if phase < 0.67 {
+        1.0
+    } else if phase < 0.94 {
+        1.0 - ease((phase - 0.67) / 0.27)
+    } else {
+        0.0
+    };
+    let contact = smooth((phase - 0.43) / 0.055) * (1.0 - smooth((phase - 0.67) / 0.065));
+    let pulse = contact
+        * ((-((phase - 0.515) / 0.021).powi(2)).exp()
+            + 0.68 * (-((phase - 0.60) / 0.024).powi(2)).exp());
+    let label = if !(0.15..0.94).contains(&phase) {
+        "EXPLORING"
+    } else if phase < 0.43 {
+        "APPROACH"
+    } else if phase < 0.67 {
+        "BOUND"
+    } else {
+        "RELEASE"
+    };
+    State {
+        phase,
+        travel,
+        contact,
+        pulse,
+        label,
+    }
+}
+fn rotate([x, y, z]: Point, [yaw, pitch, roll]: Point) -> Point {
+    let (sy, cy) = yaw.sin_cos();
+    let (sx, cx) = pitch.sin_cos();
+    let (sz, cz) = roll.sin_cos();
+    let a = x * cy + z * sy;
+    let b = z * cy - x * sy;
+    let c = y * cx - b * sx;
+    [a * cz - c * sz, a * sz + c * cz, y * sx + b * cx]
+}
+fn project([x, y, z]: Point) -> Point {
+    let p = 900.0 / (900.0 - z);
+    [552.0 + x * p, 140.0 - y * p, z]
+}
+fn scene() -> &'static Scene {
+    static SCENE: OnceLock<Scene> = OnceLock::new();
+    SCENE.get_or_init(|| {
+        // Same schematic shape as the Canvas banner, sampled for a terminal's dot grid.
+        let protein: Vec<_> = (0..900)
+            .map(|i| {
+                let ny = 1.0 - 2.0 * (i as f64 + 0.5) / 900.0;
+                let angle = i as f64 * std::f64::consts::PI * (3.0 - 5.0f64.sqrt());
+                let radius = (1.0 - ny * ny).sqrt();
+                let nx = angle.cos() * radius;
+                let nz = angle.sin() * radius;
+                let rough = 1.0
+                    + 0.055 * (ny * 7.0 + nz * 3.0).sin() * (nx * 5.0).cos()
+                    + 0.035 * (nz * 11.0 - nx * 4.0).sin();
+                let (mut x, y, z) = (nx * 134.0 * rough, ny * 76.0 * rough, nz * 66.0 * rough);
+                if x > 0.0 {
+                    x -= 64.0 * (-(y / 27.0).powi(2) - (z / 33.0).powi(2)).exp() * nx * nx;
                 }
+                let distance =
+                    ((x - ANCHOR[0]).powi(2) + (y - ANCHOR[1]).powi(2) + (z - ANCHOR[2]).powi(2))
+                        .sqrt();
+                ([x, y, z], 1.0 - smooth((distance - 23.0) / 39.0))
+            })
+            .collect();
+        let mut atoms = Vec::new();
+        let mut bonds = Vec::new();
+        for ring in 0..2 {
+            for i in 0..6 {
+                let a = i as f64 * std::f64::consts::TAU / 6.0;
+                atoms.push([
+                    a.cos() * 18.0 + if ring == 1 { 23.0 } else { -23.0 },
+                    a.sin() * 18.0,
+                    (a * 2.0 + ring as f64).sin() * 5.0,
+                ]);
+                bonds.push((ring * 6 + i, ring * 6 + (i + 1) % 6));
             }
         }
-        Model {
-            structure,
-            ribbon,
-            center,
-            radius,
-            ligand_center,
-            ligand_radius,
+        atoms.extend([[-51.0, 12.0, 5.0], [51.0, -12.0, -2.0], [62.0, 0.0, 3.0]]);
+        bonds.extend([(0, 9), (3, 12), (6, 13), (13, 14)]);
+        let contacts = [2, 7, 12]
+            .into_iter()
+            .map(|atom| {
+                let distance = |p: Point| {
+                    (0..3)
+                        .map(|i| (p[i] - atoms[atom][i] - ANCHOR[i]).powi(2))
+                        .sum::<f64>()
+                };
+                let index = protein
+                    .iter()
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| distance(a.0).total_cmp(&distance(b.0)))
+                    .unwrap()
+                    .0;
+                (atom, index)
+            })
+            .collect();
+        Scene {
+            protein,
+            atoms,
+            bonds,
+            contacts,
         }
     })
-}
-fn project(point: Point, center: Point, radius: f64, elapsed: f64) -> Point {
-    let [x, y, z] = std::array::from_fn(|i| (point[i] - center[i]) / radius);
-    let yaw = elapsed * 0.16 + 0.8;
-    let pitch = -0.4 + (elapsed * 0.07).sin() * 0.2;
-    let x1 = x * yaw.cos() + z * yaw.sin();
-    let z1 = z * yaw.cos() - x * yaw.sin();
-    let y1 = y * pitch.cos() - z1 * pitch.sin();
-    let depth = z1 * pitch.cos() + y * pitch.sin();
-    let perspective = 1.0 / (1.0 - depth * 0.15);
-    [x1 * perspective, y1 * perspective, depth]
-}
-fn shade(rgb: [u8; 3], depth: f64) -> Color {
-    let light = (0.65 + depth * 0.4).clamp(0.3, 1.0);
-    let [r, g, b] = rgb.map(|value| (value as f64 * light) as u8);
-    Color::Rgb(r, g, b)
-}
-fn atom_color(element: usize) -> Color {
-    match element {
-        1 => Color::Rgb(150, 178, 255),
-        2 => Color::Rgb(255, 133, 153),
-        3 => Color::Rgb(137, 226, 174),
-        _ => GOLD,
-    }
 }
 pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
     if area.width < 40 || area.height < 7 {
         return;
     }
-    let model = model();
+    let scene = scene();
+    let state = state(elapsed);
+    let angle = state.phase * std::f64::consts::TAU;
+    let angles = [
+        0.14 + 0.16 * angle.sin(),
+        -0.10 + 0.065 * angle.cos(),
+        -0.05 + 0.045 * angle.sin(),
+    ];
+    let free = [
+        0.40 + 0.24 * (angle + 0.5).sin(),
+        0.15 + 0.15 * (angle - 0.6).cos(),
+        -0.18 + 0.12 * (angle * 2.0).sin(),
+    ];
+    let ligand_angles = std::array::from_fn(|i| mix(free[i], angles[i], state.travel));
+    let anchor = rotate(ANCHOR, angles);
+    let center = [
+        mix(285.0, -215.0 + anchor[0], state.travel),
+        mix(3.0 * angle.sin(), anchor[1], state.travel),
+        mix(0.0, anchor[2], state.travel),
+    ];
+    let protein: Vec<_> = scene
+        .protein
+        .iter()
+        .map(|(p, _)| {
+            let r = rotate(*p, angles);
+            project([r[0] - 215.0, r[1], r[2]])
+        })
+        .collect();
+    let ligand: Vec<_> = scene
+        .atoms
+        .iter()
+        .map(|p| {
+            let r = rotate(*p, ligand_angles);
+            project(std::array::from_fn(|i| r[i] + center[i]))
+        })
+        .collect();
+    let mut order: Vec<_> = (0..protein.len()).collect();
+    order.sort_unstable_by(|a, b| protein[*a][2].total_cmp(&protein[*b][2]));
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(EDGE))
-        .style(Style::default().bg(SURFACE))
+        .border_style(Style::default().fg(Color::Rgb(54, 65, 82)))
+        .style(Style::default().bg(BACK))
         .title(Line::styled(
-            "─ MOLECULAR ATLAS ",
+            "─ MOLECULAR BINDING ",
             Style::default().fg(GOLD).add_modifier(Modifier::BOLD),
         ))
-        .title_bottom(Line::styled("─ EGFR + gefitinib · PDB 2ITY ", MUTED));
-    let inner = block.inner(area);
-    let width = inner.width as f64;
-    let height = inner.height as f64;
-    let expanded = area.width >= 76;
-    let center_x = width * if expanded { 0.32 } else { 0.5 };
-    let scale = (height * 0.95).min(width * if expanded { 0.25 } else { 0.4 });
-    let mut protein: Vec<_> = model
-        .ribbon
-        .iter()
-        .map(|&(p, kind)| (project(p, model.center, model.radius, elapsed), kind))
-        .collect();
-    protein.sort_unstable_by(|a, b| a.0[2].total_cmp(&b.0[2]));
-    let ligand: Vec<_> = model
-        .structure
-        .ligand
-        .iter()
-        .map(|p| project([p[0], p[1], p[2]], model.center, model.radius, elapsed))
-        .collect();
+        .title_bottom(Line::styled(
+            format!("─ PROTEIN · {} · LIGAND ", state.label),
+            Color::Rgb(147, 159, 178),
+        ));
     Canvas::default()
         .block(block)
-        .background_color(SURFACE)
-        .x_bounds([0.0, width])
-        .y_bounds([-height, height])
+        .background_color(BACK)
+        .x_bounds([0.0, W])
+        .y_bounds([0.0, H])
         .paint(|context| {
-            for &(p, kind) in &protein {
-                let color = shade(
-                    [[78, 130, 159], [107, 224, 202], [170, 162, 235]][kind],
-                    p[2],
-                );
+            for &i in &order {
+                let p = protein[i];
+                let gold = scene.protein[i].1 * state.contact;
+                let brightness = 0.25 + 0.7 * ((p[2] + 80.0) / 160.0).clamp(0.0, 1.0);
+                let rgb: [u8; 3] = std::array::from_fn(|i| {
+                    (mix([69.0, 207.0, 192.0][i], [246.0, 199.0, 116.0][i], gold) * brightness)
+                        as u8
+                });
                 context.draw(&Points {
-                    coords: &[(center_x + p[0] * scale, p[1] * scale)],
-                    color,
+                    coords: &[(p[0], H - p[1])],
+                    color: Color::Rgb(rgb[0], rgb[1], rgb[2]),
                 });
             }
             context.layer();
-            for &[a, b] in &model.structure.bonds {
+            if state.contact > 0.05 {
+                for &(a, b) in &scene.contacts {
+                    let (a, b) = (ligand[a], protein[b]);
+                    for step in (0..8).step_by(2) {
+                        let t = step as f64 / 8.0;
+                        let end = (step + 1) as f64 / 8.0;
+                        context.draw(&Bond {
+                            x1: mix(a[0], b[0], t),
+                            y1: H - mix(a[1], b[1], t),
+                            x2: mix(a[0], b[0], end),
+                            y2: H - mix(a[1], b[1], end),
+                            color: GOLD,
+                        });
+                    }
+                }
+            }
+            for &(a, b) in &scene.bonds {
                 let (a, b) = (ligand[a], ligand[b]);
                 context.draw(&Bond {
-                    x1: center_x + a[0] * scale,
-                    y1: a[1] * scale,
-                    x2: center_x + b[0] * scale,
-                    y2: b[1] * scale,
+                    x1: a[0],
+                    y1: H - a[1],
+                    x2: b[0],
+                    y2: H - b[1],
+                    color: Color::Rgb(190, 154, 98),
+                });
+            }
+            context.layer();
+            for p in &ligand {
+                context.draw(&Circle {
+                    x: p[0],
+                    y: H - p[1],
+                    radius: 3.5,
                     color: GOLD,
                 });
             }
-            if expanded {
-                let inset_x = width * 0.79;
-                let inset_scale = (height * 0.65).min(width * 0.16);
-                let closeup: Vec<_> = model
-                    .structure
-                    .ligand
-                    .iter()
-                    .map(|p| {
-                        project(
-                            [p[0], p[1], p[2]],
-                            model.ligand_center,
-                            model.ligand_radius,
-                            elapsed * 1.5,
-                        )
-                    })
-                    .collect();
-                context.print(
-                    3.0,
-                    height - 1.5,
-                    Span::styled("EGFR", Style::default().fg(Color::Rgb(107, 224, 202))),
-                );
-                context.print(
-                    width * 0.65,
-                    height - 1.5,
-                    Span::styled("GEFITINIB", Style::default().fg(GOLD)),
-                );
-                for &[a, b] in &model.structure.bonds {
-                    let (a, b) = (closeup[a], closeup[b]);
-                    context.draw(&Bond {
-                        x1: inset_x + a[0] * inset_scale,
-                        y1: a[1] * inset_scale - 0.5,
-                        x2: inset_x + b[0] * inset_scale,
-                        y2: b[1] * inset_scale - 0.5,
-                        color: GOLD,
-                    });
-                }
-                context.layer();
-                for (i, p) in closeup.iter().enumerate() {
-                    context.draw(&Circle {
-                        x: inset_x + p[0] * inset_scale,
-                        y: p[1] * inset_scale - 0.5,
-                        radius: 0.35,
-                        color: atom_color(model.structure.ligand[i][3] as usize),
-                    });
-                }
+            if state.pulse > 0.02 {
+                let p = project([anchor[0] - 215.0, anchor[1], anchor[2]]);
+                context.draw(&Circle {
+                    x: p[0],
+                    y: H - p[1],
+                    radius: 8.0 + state.pulse * 13.0,
+                    color: Color::Rgb(
+                        (100.0 + 150.0 * state.pulse) as u8,
+                        (85.0 + 115.0 * state.pulse) as u8,
+                        85,
+                    ),
+                });
             }
         })
         .render(area, buffer);
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn embedded_structure_and_projection_are_valid() {
-        let model = model();
-        assert_eq!(model.structure.backbone.len(), 300);
-        assert_eq!(model.structure.ligand.len(), 31);
-        assert_eq!(model.structure.bonds.len(), 34);
-        for &[a, b] in &model.structure.bonds {
-            assert!(a < 31 && b < 31 && a != b);
-        }
-        for &(p, kind) in &model.ribbon {
-            assert!(kind < 3);
-            assert!(project(p, model.center, model.radius, 42.0)
-                .iter()
-                .all(|v| v.is_finite()));
+    fn binding_loop_and_schematic_geometry() {
+        assert_eq!(state(0.0), state(8.0));
+        assert_eq!(state(0.0).travel, 0.0);
+        assert_eq!(state(4.3).travel, 1.0);
+        assert_eq!(state(4.3).contact, 1.0);
+        assert_eq!(state(6.0).label, "RELEASE");
+        assert!(state(4.12).pulse > 0.9);
+        assert_eq!(scene().protein.len(), 900);
+        assert_eq!(scene().atoms.len(), 15);
+        for &(a, b) in &scene().bonds {
+            assert!(a < 15 && b < 15);
         }
     }
     #[test]
@@ -263,7 +303,7 @@ mod tests {
             let mut first = Buffer::empty(screen);
             let mut next = Buffer::empty(screen);
             render(area, &mut first, 0.0);
-            render(area, &mut next, 5.0);
+            render(area, &mut next, 4.12);
             assert_ne!(first.content, next.content);
             for y in 0..screen.height {
                 for x in 0..screen.width {

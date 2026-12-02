@@ -14,14 +14,22 @@ use std::{
 };
 
 const HTML: &str = include_str!("../web/index.html");
+const BANNER: &str = include_str!("../web/molecular-banner.html");
 
 fn token() -> io::Result<String> {
     let mut bytes = [0u8; 24];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
-fn response(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> io::Result<()> {
-    write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nConnection: close\r\n\r\n", body.len())?;
+fn response(
+    stream: &mut TcpStream,
+    status: &str,
+    kind: &str,
+    body: &[u8],
+    allow_frame: bool,
+) -> io::Result<()> {
+    let ancestors = if allow_frame { "'self'" } else { "'none'" };
+    write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors {ancestors}; base-uri 'none'\r\nConnection: close\r\n\r\n", body.len())?;
     stream.write_all(body)
 }
 fn request(stream: &TcpStream) -> io::Result<(String, String)> {
@@ -63,13 +71,20 @@ pub fn serve(args: &Args) -> io::Result<()> {
                     continue;
                 };
                 if path != base
+                    && path != format!("{base}banner")
                     && path != format!("{base}api/snapshot")
                     && path != format!("{base}api/refresh")
                 {
-                    let _ = response(&mut stream, "404 Not Found", "text/plain", b"Not found");
+                    let _ = response(
+                        &mut stream,
+                        "404 Not Found",
+                        "text/plain",
+                        b"Not found",
+                        false,
+                    );
                     continue;
                 }
-                let (status, kind, body) = match (
+                let (status, kind, body, allow_frame) = match (
                     method.as_str(),
                     path.strip_prefix(&base).unwrap_or(""),
                 ) {
@@ -80,8 +95,15 @@ pub fn serve(args: &Args) -> io::Result<()> {
                             "200 OK",
                             "text/html; charset=utf-8",
                             HTML.as_bytes().to_vec(),
+                            false,
                         )
                     }
+                    ("GET", "banner") => (
+                        "200 OK",
+                        "text/html; charset=utf-8",
+                        BANNER.as_bytes().to_vec(),
+                        true,
+                    ),
                     ("GET", "api/snapshot") => {
                         visited = true;
                         last_request = Instant::now();
@@ -92,19 +114,25 @@ pub fn serve(args: &Args) -> io::Result<()> {
                             "updated_at":data::now(), "interval":args.interval, "offline":args.offline,
                             "remaining":args.remaining, "window":args.window,
                         });
-                        ("200 OK", "application/json", serde_json::to_vec(&value)?)
+                        (
+                            "200 OK",
+                            "application/json",
+                            serde_json::to_vec(&value)?,
+                            false,
+                        )
                     }
                     ("POST", "api/refresh") => {
                         workers.refresh();
-                        ("202 Accepted", "application/json", b"{}".to_vec())
+                        ("202 Accepted", "application/json", b"{}".to_vec(), false)
                     }
                     _ => (
                         "405 Method Not Allowed",
                         "text/plain",
                         b"Method not allowed".to_vec(),
+                        false,
                     ),
                 };
-                let _ = response(&mut stream, status, kind, &body);
+                let _ = response(&mut stream, status, kind, &body, allow_frame);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(40))
@@ -181,22 +209,36 @@ mod tests {
         let first = token().unwrap();
         assert_eq!(first.len(), 48);
         assert_ne!(first, token().unwrap());
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let address = listener.local_addr().unwrap();
-        let sender = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let (method, path) = request(&stream).unwrap();
-            assert_eq!((method.as_str(), path.as_str()), ("GET", "/unknown"));
-            response(&mut stream, "404 Not Found", "text/plain", b"Not found").unwrap();
-        });
-        let mut stream = TcpStream::connect(address).unwrap();
-        stream
-            .write_all(b"GET /unknown HTTP/1.1\r\nHost: localhost\r\n\r\n")
-            .unwrap();
-        let mut result = String::new();
-        let _ = stream.read_to_string(&mut result);
-        assert!(result.contains("404 Not Found"));
-        assert!(result.contains("Cache-Control: no-store"));
-        sender.join().unwrap();
+        for allow_frame in [false, true] {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let address = listener.local_addr().unwrap();
+            let sender = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (method, path) = request(&stream).unwrap();
+                assert_eq!((method.as_str(), path.as_str()), ("GET", "/unknown"));
+                response(
+                    &mut stream,
+                    "404 Not Found",
+                    "text/plain",
+                    b"Not found",
+                    allow_frame,
+                )
+                .unwrap();
+            });
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream
+                .write_all(b"GET /unknown HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let mut result = String::new();
+            let _ = stream.read_to_string(&mut result);
+            assert!(result.contains("404 Not Found"));
+            assert!(result.contains("Cache-Control: no-store"));
+            assert!(result.contains(if allow_frame {
+                "frame-ancestors 'self'"
+            } else {
+                "frame-ancestors 'none'"
+            }));
+            sender.join().unwrap();
+        }
     }
 }
