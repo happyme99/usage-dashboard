@@ -11,3 +11,5 @@ No Python, browser process, video decoder, prerecorded animation frames, or bund
 Live rasterization and RGB transport use more CPU and SSH bandwidth than replaying pre-encoded frames. Rendering runs only while the scene is visible and targets 30 FPS; actual frame rate depends on the CPU, terminal, and connection.
 
 The terminal acknowledges every image transfer. While a response is outstanding, the application skips image rendering/compression/transmission and continues handling usage updates and input. This bounds the graphics queue to one frame. Protocol responses are consumed separately from keyboard shortcuts, and partial responses expire so they cannot hold user input. The image commands and cleanup are buffered into a single write per frame.
+
+Rotation coefficients are computed once per pose; protein positions and normals are transformed together in one allocation. The transport always displays the complete scene inside its fitted rectangle, with no scrolling or source-cropping state.

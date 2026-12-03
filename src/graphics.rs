@@ -62,12 +62,6 @@ fn reply(events: &[Event]) -> Option<(u32, bool)> {
         .ok()?;
     Some((id, status == "OK"))
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Placement {
-    pub area: Rect,
-    pub skip_rows: u16,
-    pub total_rows: u16,
-}
 pub fn height(columns: u16) -> u16 {
     let cell_aspect = crossterm::terminal::window_size()
         .ok()
@@ -192,9 +186,9 @@ impl Graphics {
         }
         true
     }
-    pub fn draw(&mut self, placement: Placement, elapsed: Duration) -> io::Result<()> {
+    pub fn draw(&mut self, area: Rect, elapsed: Duration) -> io::Result<()> {
         // One outstanding frame bounds the SSH/client queue without blocking input on its reply.
-        if self.waiting.is_some() {
+        if self.waiting.is_some() || area.is_empty() {
             return Ok(());
         }
         render_frame(
@@ -205,7 +199,7 @@ impl Graphics {
         )?;
         self.wire.clear();
         let id = self.ids[self.next];
-        write_frame(&mut self.wire, id, placement, &self.encoded)?;
+        write_frame(&mut self.wire, id, area, &self.encoded)?;
         let old = self.ids[1 - self.next];
         write!(&mut self.wire, "\x1b_Ga=d,d=I,i={old},q=2;\x1b\\")?;
         let mut output = io::stdout().lock();
@@ -234,29 +228,19 @@ impl Drop for Graphics {
         let _ = self.clear();
     }
 }
-fn write_frame(
-    output: &mut impl Write,
-    id: u32,
-    placement: Placement,
-    payload: &str,
-) -> io::Result<()> {
-    let Placement {
-        area,
-        skip_rows,
-        total_rows,
-    } = placement;
-    if area.is_empty() || total_rows == 0 || skip_rows >= total_rows {
+fn write_frame(output: &mut impl Write, id: u32, area: Rect, payload: &str) -> io::Result<()> {
+    if area.is_empty() {
         return Ok(());
     }
-    let source_y = HEIGHT as u32 * skip_rows as u32 / total_rows as u32;
-    let source_end = (HEIGHT as u32 * (skip_rows as u32 + area.height as u32) / total_rows as u32)
-        .min(HEIGHT as u32);
-    let source_h = (source_end - source_y).max(1);
     write!(output, "\x1b7\x1b[{};{}H", area.y + 1, area.x + 1)?;
     for (index, chunk) in payload.as_bytes().chunks(4096).enumerate() {
         let more = u8::from((index + 1) * 4096 < payload.len());
         if index == 0 {
-            write!(output,"\x1b_Ga=T,f=24,o=z,s={WIDTH},v={HEIGHT},i={id},p=1,q=0,C=1,c={},r={},x=0,y={source_y},w={WIDTH},h={source_h},m={more};",area.width,area.height)?;
+            write!(
+                output,
+                "\x1b_Ga=T,f=24,o=z,s={WIDTH},v={HEIGHT},i={id},p=1,q=0,C=1,c={},r={},m={more};",
+                area.width, area.height
+            )?;
         } else {
             write!(output, "\x1b_Gq=0,m={more};")?;
         }
@@ -328,14 +312,7 @@ mod tests {
         let mut graphics = graphics();
         let mut pending = VecDeque::new();
         graphics
-            .draw(
-                Placement {
-                    area: Rect::new(0, 0, 119, 12),
-                    skip_rows: 0,
-                    total_rows: 12,
-                },
-                Duration::ZERO,
-            )
+            .draw(Rect::new(0, 0, 119, 12), Duration::ZERO)
             .unwrap();
         assert!(
             graphics.encoded.is_empty(),
@@ -355,6 +332,12 @@ mod tests {
         }
         assert_eq!(graphics.waiting, None);
         assert!(pending.is_empty());
+        graphics.draw(Rect::default(), Duration::ZERO).unwrap();
+        assert_eq!(
+            graphics.waiting, None,
+            "an empty viewport must not await a nonexistent frame reply"
+        );
+        assert!(graphics.encoded.is_empty());
         graphics.waiting = Some(42);
         for event in response("Gi=42;EINVAL:q m d") {
             assert!(graphics.consume_reply(&event, &mut pending));
@@ -392,7 +375,7 @@ mod tests {
         );
     }
     #[test]
-    fn live_rgb_frames_round_trip_and_chunked_crop_stays_inside_banner() {
+    fn live_rgb_frames_round_trip_and_chunked_transfer_preserves_the_full_scene() {
         use std::io::Read;
         let mut image = Raster::new();
         let mut compressed = Vec::new();
@@ -414,17 +397,13 @@ mod tests {
             encoded.len() < 160_000,
             "sparse frames should remain compact over SSH"
         );
-        let placement = Placement {
-            area: Rect::new(0, 30, 122, 8),
-            skip_rows: 3,
-            total_rows: 15,
-        };
+        let area = Rect::new(0, 30, 122, 8);
         let mut output = Vec::new();
-        write_frame(&mut output, 42, placement, &encoded).unwrap();
+        write_frame(&mut output, 42, area, &encoded).unwrap();
         let wire = std::str::from_utf8(&output).unwrap();
         assert!(wire.starts_with("\x1b7\x1b[31;1H"));
         assert!(wire.contains("f=24,o=z,s=1104,v=258"));
-        assert!(wire.contains("c=122,r=8,x=0,y=51,w=1104,h=138"));
+        assert!(wire.contains("c=122,r=8,m="));
         let mut payload = String::new();
         for command in wire.split("\x1b_G").skip(1) {
             let (header, rest) = command.split_once(';').unwrap();
@@ -436,16 +415,7 @@ mod tests {
         }
         assert_eq!(payload, encoded);
         output.clear();
-        write_frame(
-            &mut output,
-            42,
-            Placement {
-                area: Rect::default(),
-                ..placement
-            },
-            &encoded,
-        )
-        .unwrap();
+        write_frame(&mut output, 42, Rect::default(), &encoded).unwrap();
         assert!(output.is_empty());
     }
 }

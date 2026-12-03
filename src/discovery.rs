@@ -74,15 +74,18 @@ fn state(seconds: f64) -> State {
         label,
     }
 }
-fn rotate([x, y, z]: Point, [yaw, pitch, roll]: Point) -> Point {
+fn rotation([yaw, pitch, roll]: Point) -> impl Fn(Point) -> Point {
     let (sy, cy) = yaw.sin_cos();
     let (sx, cx) = pitch.sin_cos();
     let (sz, cz) = roll.sin_cos();
-    let a = x * cy + z * sy;
-    let b = z * cy - x * sy;
-    let c = y * cx - b * sx;
-    [a * cz - c * sz, a * sz + c * cz, y * sx + b * cx]
+    move |[x, y, z]| {
+        let a = x * cy + z * sy;
+        let b = z * cy - x * sy;
+        let c = y * cx - b * sx;
+        [a * cz - c * sz, a * sz + c * cz, y * sx + b * cx]
+    }
 }
+
 fn project([x, y, z]: Point) -> Point {
     let perspective = 900.0 / (900.0 - z);
     [552.0 + x * perspective, 133.0 - y * perspective, z]
@@ -188,9 +191,8 @@ struct Pose {
     state: State,
     angle: f64,
     anchor: Point,
-    protein: Vec<Point>,
+    protein: Vec<(Point, Point)>,
     ligand: Vec<Point>,
-    normals: Vec<Point>,
 }
 fn pose(elapsed: f64) -> Pose {
     let scene = scene();
@@ -207,7 +209,9 @@ fn pose(elapsed: f64) -> Pose {
         0.38 + 0.08 * angle.sin(),
     ];
     let ligand_angles = std::array::from_fn(|i| mix(free[i], angles[i], state.travel));
-    let anchor = rotate(ANCHOR, angles);
+    let protein_rotation = rotation(angles);
+    let ligand_rotation = rotation(ligand_angles);
+    let anchor = protein_rotation(ANCHOR);
     let center = [
         mix(295.0, -167.0 + anchor[0], state.travel),
         mix(9.0 + 2.0 * angle.sin(), anchor[1], state.travel),
@@ -216,25 +220,23 @@ fn pose(elapsed: f64) -> Pose {
     let protein: Vec<_> = scene
         .protein
         .iter()
-        .map(|(p, _, _)| {
-            let r = rotate(*p, angles);
-            project([r[0] - 167.0, r[1], r[2]])
+        .map(|(p, _, normal)| {
+            let r = protein_rotation(*p);
+            (
+                project([r[0] - 167.0, r[1], r[2]]),
+                protein_rotation(*normal),
+            )
         })
         .collect();
     let ligand: Vec<_> = scene
         .atoms
         .iter()
         .map(|p| {
-            let r = rotate(*p, ligand_angles);
+            let r = ligand_rotation(*p);
             project(std::array::from_fn(|i| {
                 r[i] * (1.0 - 0.22 * state.travel) + center[i]
             }))
         })
-        .collect();
-    let normals: Vec<_> = scene
-        .protein
-        .iter()
-        .map(|(_, _, normal)| rotate(*normal, angles))
         .collect();
     Pose {
         state,
@@ -242,7 +244,6 @@ fn pose(elapsed: f64) -> Pose {
         anchor,
         protein,
         ligand,
-        normals,
     }
 }
 pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
@@ -253,7 +254,6 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         anchor,
         protein,
         ligand,
-        normals,
     } = pose(elapsed);
     image.clear();
     let gold = [250, 201, 116];
@@ -270,10 +270,9 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         );
     }
     let mut order: Vec<_> = (0..protein.len()).collect();
-    order.sort_unstable_by(|a, b| protein[*a][2].total_cmp(&protein[*b][2]));
+    order.sort_unstable_by(|a, b| protein[*a].0[2].total_cmp(&protein[*b].0[2]));
     for i in order {
-        let p = protein[i];
-        let normal = normals[i];
+        let (p, normal) = protein[i];
         let depth = ((p[2] + 50.0) / 100.0).clamp(0.0, 1.0);
         let tint = scene.protein[i].1 * state.contact;
         let brightness = lighting(normal, p[2]);
@@ -293,7 +292,7 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
     }
     if state.contact > 0.001 {
         for &(atom, point) in &scene.contacts {
-            let (a, b) = (ligand[atom], protein[point]);
+            let (a, b) = (ligand[atom], protein[point].0);
             for step in (0..12).step_by(2) {
                 let start = std::array::from_fn(|i| mix(a[i], b[i], step as f64 / 12.0));
                 let end = std::array::from_fn(|i| mix(a[i], b[i], (step + 1) as f64 / 12.0));
@@ -367,10 +366,9 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
         anchor,
         protein,
         ligand,
-        normals,
     } = pose(elapsed);
     let mut order: Vec<_> = (0..protein.len()).collect();
-    order.sort_unstable_by(|a, b| protein[*a][2].total_cmp(&protein[*b][2]));
+    order.sort_unstable_by(|a, b| protein[*a].0[2].total_cmp(&protein[*b].0[2]));
     let inner = panel(area, buffer, elapsed);
     let span = (inner.width as f64 / (2.0 * inner.height as f64) * 224.0).max(640.0);
     let left = 615.0 - span / 2.0;
@@ -392,14 +390,13 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
             // Keep rear dots dim and let front cells occlude them instead of merging both faces.
             for front in [false, true] {
                 for &i in &order {
-                    let normal = normals[i];
+                    let (p, normal) = protein[i];
                     if (normal[2] >= 0.0) != front {
                         continue;
                     }
                     if !front && i % 3 != 0 {
                         continue;
                     }
-                    let p = protein[i];
                     let gold = scene.protein[i].1 * state.contact;
                     let brightness = lighting(normal, p[2]);
                     let rgb: [u8; 3] = std::array::from_fn(|channel| {
@@ -415,7 +412,7 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
             }
             if state.contact > 0.05 {
                 for &(a, b) in &scene.contacts {
-                    let (a, b) = (ligand[a], protein[b]);
+                    let (a, b) = (ligand[a], protein[b].0);
                     for step in (0..8).step_by(2) {
                         let t = step as f64 / 8.0;
                         let end = (step + 1) as f64 / 8.0;
@@ -470,6 +467,18 @@ pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_rotations_preserve_vectors_and_unit_surface_normals() {
+        let point = [3.0, 4.0, 5.0];
+        assert_eq!(rotation([0.0; 3])(point), point);
+        let transformed = rotation([0.3, -0.2, 0.1])(point);
+        assert!((transformed.iter().map(|v| v * v).sum::<f64>() - 50.0).abs() < 1e-10);
+        for elapsed in [0.0, 4.3, 8.12345, 29.1] {
+            for (_, normal) in pose(elapsed).protein {
+                assert!((normal.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < 1e-10);
+            }
+        }
+    }
     #[test]
     fn molecular_card_uses_the_same_native_heading_and_palette_as_gpus() {
         use clap::Parser;

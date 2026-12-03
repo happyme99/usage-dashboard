@@ -341,11 +341,7 @@ fn interactive(
                     if graphics.is_some() {
                         let scene = discovery::panel(artwork.area,&mut artwork,elapsed);
                         let scene = graphics::fit(scene);
-                        image_placement = Some(graphics::Placement {
-                            area: ratatui::layout::Rect::new(scene.x,art_top+scene.y,scene.width,scene.height),
-                            skip_rows: 0,
-                            total_rows: scene.height,
-                        });
+                        image_placement = Some(ratatui::layout::Rect::new(scene.x,art_top+scene.y,scene.width,scene.height));
                     } else {
                         discovery::render(artwork.area,&mut artwork,elapsed);
                     }
