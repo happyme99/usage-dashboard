@@ -2,9 +2,9 @@
 
 `molecular-atlas.gif` is the original 1104 × 258 design reference supplied for this project. It is kept for comparison and is **not embedded or played by the application**.
 
-Rust calculates the 3D scene at the current timestamp and draws a 1104 × 258 RGB image, including antialiasing, a depth buffer, surface lighting, thin bonds, and contact pulses. The Kitty graphics transport sends zlib-compressed RGB pixels inside the card's plot area. Two alternating image IDs keep image memory bounded and are deleted on exit. Unsupported terminals use the same procedural geometry on a Braille grid.
+Rust calculates the 3D scene at the current timestamp and draws a 1104 × 258 RGB image, including antialiasing, a depth buffer, bright teal surface lighting, thin gold bonds, and contact pulses. The Kitty graphics transport sends zlib-compressed RGB pixels inside the card's plot area. Two alternating image IDs keep image memory bounded and are deleted on exit. Unsupported terminals use the same procedural geometry on a Braille grid.
 
-The terminal draws the title, labels, caption, and rounded border as native text using the exact card component and palette used by the Claude, Codex, and GPU panels. The pixel image contains only the scene; it never scales or covers text or borders. Font changes and terminal zoom therefore apply consistently to all panels.
+The terminal draws the title, labels, caption, and rounded border as native text using the exact card component and palette used by the Claude, Codex, and GPU panels. The pixel image contains only the scene; it never scales or covers text or borders. When space is limited, the complete image is centered and reduced to fit instead of being cropped. Font changes and terminal zoom therefore apply consistently to all panels.
 
 No Python, browser process, video decoder, prerecorded animation frames, or bundled bitmap font is needed at runtime.
 

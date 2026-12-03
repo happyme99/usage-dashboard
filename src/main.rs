@@ -10,7 +10,6 @@ mod vscode;
 use clap::Parser;
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
-    MouseEventKind,
 };
 use data::{Api, Collector, Provider};
 use ratatui::{
@@ -116,6 +115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &snapshot["gpu"],
                 snapshot["gpu_error"].as_str().unwrap_or(""),
                 width,
+                u16::MAX,
                 window_index(&args.window),
                 &args,
             );
@@ -253,7 +253,6 @@ fn interactive(
     let mut providers = vec![Provider::new("claude"), Provider::new("codex")];
     let mut apis = vec![];
     let mut gpu = Value::Null;
-    let mut offset = 0u16;
     let mut window = window_index(&args.window);
     let mut last_draw = Instant::now() - Duration::from_secs(2);
     let mut last_content = last_draw;
@@ -275,11 +274,18 @@ fn interactive(
         if dirty || last_content.elapsed() >= Duration::from_secs(1) {
             let mut display = providers.clone();
             data::apply_apis(&mut display, &apis);
+            let size = terminal.size()?;
+            let preferred_art = if graphics.is_some() {
+                graphics::height(size.width.saturating_sub(2)).saturating_add(3)
+            } else {
+                15
+            };
             body = ui::content(
                 &display,
                 &gpu["gpu"],
                 gpu["gpu_error"].as_str().unwrap_or(""),
-                terminal.size()?.width,
+                size.width,
+                size.height.saturating_sub(preferred_art.saturating_add(2)),
                 window,
                 args,
             );
@@ -294,7 +300,7 @@ fn interactive(
             Duration::from_secs(1)
         };
         if dirty || last_draw.elapsed() >= draw_interval {
-            let layout = (terminal.size()?, offset, body.area.height);
+            let layout = (terminal.size()?, body.area.height);
             if image_layout.is_some_and(|previous| previous != layout) {
                 if let Some(graphics) = &mut graphics {
                     graphics.clear()?;
@@ -306,69 +312,43 @@ fn interactive(
             terminal.draw(|frame| {
                 let area = frame.area();
                 let height = area.height.saturating_sub(1);
-                let art_top = body.area.height.saturating_add(1);
-                let spare = height.saturating_sub(art_top);
-                let art_height = if area.width >= 68 && area.height >= 30 {
-                    spare.clamp(15, 20)
-                } else if spare >= 7 && area.width >= 40 {
-                    spare.min(20)
-                } else {
-                    0
-                };
-                let art_height = if graphics.is_some() && art_height > 0 {
-                    graphics::height(area.width.saturating_sub(2)).saturating_add(3)
-                } else {
-                    art_height
-                };
-                let total = if art_height > 0 {
-                    art_top.saturating_add(art_height)
-                } else {
-                    body.area.height
-                };
-                offset = offset.min(total.saturating_sub(height));
-                for y in 0..height.min(body.area.height.saturating_sub(offset)) {
+                if body.area.height > height {
+                    animated = false;
+                    frame.render_widget(
+                        Paragraph::new(format!("Enlarge the terminal ({} rows needed) or press d for the sidebar. q Quit",body.area.height.saturating_add(5)))
+                            .wrap(ratatui::widgets::Wrap { trim: true }).style(Style::default().fg(ui::MUTED)),
+                        area,
+                    );
+                    return;
+                }
+                for y in 0..body.area.height {
                     for x in 0..area.width.min(body.area.width) {
-                        frame.buffer_mut()[(x, y)] = body[(x, y + offset)].clone();
+                        frame.buffer_mut()[(x,y)] = body[(x,y)].clone();
                     }
                 }
-                animated = art_height > 0 && offset.saturating_add(height) > art_top;
+                let art_top = body.area.height.saturating_add(1);
+                let spare = height.saturating_sub(art_top);
+                let preferred = if graphics.is_some() { graphics::height(area.width.saturating_sub(2)).saturating_add(3) } else { 15 };
+                let art_height = spare.min(preferred);
+                animated = area.width >= 40 && art_height >= 4;
                 if animated {
-                    let top = art_top.saturating_sub(offset);
-                    let skip_rows = offset.saturating_sub(art_top);
-                    let rows = (art_height - skip_rows).min(height - top);
-                    artwork.resize(ratatui::layout::Rect::new(0, 0, area.width, art_height));
+                    artwork.resize(ratatui::layout::Rect::new(0,0,area.width,art_height));
                     artwork.reset();
                     let elapsed = started.elapsed().as_secs_f64();
                     if graphics.is_some() {
-                        let scene = discovery::panel(artwork.area, &mut artwork, elapsed);
-                        let scene = ratatui::layout::Rect::new(
-                            scene.x,
-                            art_top.saturating_add(scene.y),
-                            scene.width,
-                            scene.height,
-                        );
-                        let visible = scene.intersection(ratatui::layout::Rect::new(
-                            0, offset, area.width, height,
-                        ));
-                        animated = !visible.is_empty();
-                        if animated {
-                            image_placement = Some(graphics::Placement {
-                                area: ratatui::layout::Rect::new(
-                                    visible.x,
-                                    visible.y - offset,
-                                    visible.width,
-                                    visible.height,
-                                ),
-                                skip_rows: visible.y - scene.y,
-                                total_rows: scene.height,
-                            });
-                        }
+                        let scene = discovery::panel(artwork.area,&mut artwork,elapsed);
+                        let scene = graphics::fit(scene);
+                        image_placement = Some(graphics::Placement {
+                            area: ratatui::layout::Rect::new(scene.x,art_top+scene.y,scene.width,scene.height),
+                            skip_rows: 0,
+                            total_rows: scene.height,
+                        });
                     } else {
-                        discovery::render(artwork.area, &mut artwork, elapsed);
+                        discovery::render(artwork.area,&mut artwork,elapsed);
                     }
-                    for y in 0..rows {
+                    for y in 0..art_height {
                         for x in 0..area.width {
-                            frame.buffer_mut()[(x, top + y)] = artwork[(x, skip_rows + y)].clone();
+                            frame.buffer_mut()[(x,art_top+y)] = artwork[(x,y)].clone();
                         }
                     }
                 }
@@ -377,17 +357,12 @@ fn interactive(
                 } else {
                     "q Quit   r Refresh   m Used/Left   t Tokens   d Sidebar"
                 };
-                let more = if area.width >= 90 && offset + height < total {
-                    "  ↓ Detail"
-                } else {
-                    ""
-                };
                 let mode = if graphics.is_some() {
                     "Live HD"
                 } else {
                     "Dots"
                 };
-                let footer = format!("{keys}  {mode}  Wheel/↑↓ Scroll{more}");
+                let footer = format!("{keys}  {mode}");
                 frame.render_widget(
                     Paragraph::new(Line::from(footer)).style(Style::default().fg(Color::Gray)),
                     ratatui::layout::Rect::new(0, area.height.saturating_sub(1), area.width, 1),
@@ -400,7 +375,7 @@ fn interactive(
                     graphics.clear()?;
                 }
             }
-            image_layout = Some((layout.0, offset, layout.2));
+            image_layout = Some(layout);
             dirty = false;
             last_draw = Instant::now();
         }
@@ -430,14 +405,7 @@ fn interactive(
                     window = (window + 1) % 3;
                     args.window = ["5h", "24h", "7d"][window].into();
                 }
-                KeyCode::Down => offset = offset.saturating_add(1),
-                KeyCode::Up => offset = offset.saturating_sub(1),
                 KeyCode::Char('d') => return Ok(true),
-                _ => continue,
-            },
-            Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::ScrollDown => offset = offset.saturating_add(1),
-                MouseEventKind::ScrollUp => offset = offset.saturating_sub(1),
                 _ => continue,
             },
             Event::Resize(_, _) => {

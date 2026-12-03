@@ -74,6 +74,20 @@ pub fn height(columns: u16) -> u16 {
         .round()
         .max(1.0) as u16
 }
+pub fn fit(area: Rect) -> Rect {
+    if area.is_empty() {
+        return area;
+    }
+    let preferred = height(area.width);
+    let rows = area.height.min(preferred);
+    let columns = ((area.width as u32 * rows as u32 / preferred as u32) as u16).max(1);
+    Rect::new(
+        area.x + (area.width - columns) / 2,
+        area.y + (area.height - rows) / 2,
+        columns,
+        rows,
+    )
+}
 pub struct Graphics {
     ids: [u32; 2],
     next: usize,
@@ -201,6 +215,24 @@ fn write_frame(
 mod tests {
     use super::*;
     use crossterm::event::KeyEvent;
+    #[test]
+    fn a_short_viewport_shrinks_the_whole_scene_instead_of_cropping_it() {
+        for area in [
+            Rect::new(1, 2, 117, 20),
+            Rect::new(1, 2, 117, 9),
+            Rect::new(2, 3, 50, 3),
+            Rect::default(),
+        ] {
+            let fitted = fit(area);
+            assert_eq!(fitted.intersection(area), fitted);
+            if !area.is_empty() {
+                assert!(!fitted.is_empty());
+                assert!((fitted.x - area.x) * 2 + fitted.width >= area.width - 1);
+                assert!((fitted.y - area.y) * 2 + fitted.height >= area.height - 1);
+            }
+        }
+        assert!(fit(Rect::new(0, 0, 117, 4)).width < 117);
+    }
     fn response(body: &str) -> Vec<Event> {
         let mut events = vec![Event::Key(KeyEvent::new(
             KeyCode::Char('_'),

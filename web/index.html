@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>usage</title>
 <style>
-:root{color-scheme:dark;--bg:#0d1117;--panel:#161c26;--text:#e4eaf3;--muted:#939fb2;--edge:#364152;--claude:#f4a789;--codex:#a8beff;--gpu:#67ddc1;--warn:#ffd184;--danger:#ff8292}
+:root{color-scheme:dark;--bg:#0d1117;--panel:#161c26;--text:#e4eaf3;--muted:#939fb2;--edge:#3c485a;--claude:#f4a789;--codex:#a8beff;--gpu:#67ddc1;--warn:#ffd184;--danger:#ff8292}
 *{box-sizing:border-box}
 body{margin:0;padding:24px;background:var(--bg);color:var(--text);font:16px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 button{font:inherit;color:var(--muted);background:transparent;border:1px solid var(--edge);border-radius:5px;padding:6px 11px;cursor:pointer}
@@ -33,7 +33,6 @@ h2{font-size:16px;margin:-34px 0 0 -8px;padding:0 8px;align-self:flex-start;back
 .reset{font-size:14px;color:var(--muted);margin-top:10px}
 .activity{margin-top:auto;padding-top:26px;color:var(--muted);font-size:14px}
 .activity strong{color:var(--accent);font-size:16px}
-.source{align-self:flex-start;background:var(--panel);color:var(--muted);font-size:14px;margin:16px 0 -32px -8px;padding:0 8px}
 .gpu-card{margin-top:36px;padding-bottom:14px}
 .gpu-card h2{color:var(--gpu)}
 .banner-host{width:100%;max-width:1104px;aspect-ratio:1104/258;margin:24px auto 0}
@@ -218,9 +217,7 @@ function renderProviders() {
     const bucket = provider["tokens_" + windowName];
     const activity = element("div", "activity");
     activity.append(document.createTextNode(windowName + " tokens  "), element("strong", "", count(bucket.total)), document.createTextNode("  ·  " + bucket.turns.toLocaleString() + " turns"));
-    let note = snapshot.offline ? "Local logs only" : provider.quota_note || (quotas.length ? provider.quota_source === "api" ? "Usage API" : "Session logs" : "Quota unavailable");
-    if (provider.active_procs) note += " · " + provider.active_procs + " active";
-    card.append(activity, element("div", "source", note));
+    card.append(activity);
     providersNode.append(card);
   }
 }

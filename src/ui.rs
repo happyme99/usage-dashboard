@@ -11,7 +11,7 @@ use serde_json::Value;
 
 const TEXT: Color = Color::Rgb(228, 234, 243);
 pub const MUTED: Color = Color::Rgb(147, 159, 178);
-const EDGE: Color = Color::Rgb(54, 65, 82);
+const EDGE: Color = Color::Rgb(60, 72, 90);
 pub const PANEL_RGB: [u8; 3] = [22, 28, 38];
 pub const BACK: Color = Color::Rgb(PANEL_RGB[0], PANEL_RGB[1], PANEL_RGB[2]);
 pub const GPU: Color = Color::Rgb(103, 221, 193);
@@ -78,6 +78,7 @@ fn provider(
     index: usize,
     window: usize,
     remaining: bool,
+    compact: bool,
 ) -> Vec<Line<'static>> {
     let padding = if width >= 50 { 2 } else { 1 };
     let inner = width.saturating_sub(2 + 2 * padding) as usize;
@@ -94,7 +95,9 @@ fn provider(
         },
         MUTED,
     )];
-    lines.push(Line::default());
+    if !compact {
+        lines.push(Line::default());
+    }
     for quota in [&p.primary_quota, &p.secondary_quota]
         .into_iter()
         .filter_map(Option::as_ref)
@@ -113,21 +116,31 @@ fn provider(
             _ => accent(index),
         };
         let label = &quota.label;
-        if lines.len() > 2 {
+        if lines.len() > if compact { 1 } else { 2 } {
             lines.push(Line::default());
         }
-        lines.push(Line::from(vec![
-            Span::raw(format!(
-                "{}{}",
-                label,
-                " ".repeat(inner.saturating_sub(label.len() + pct(value).len()))
-            )),
-            Span::styled(pct(value), bold(color)),
-        ]));
-        lines.push(Line::from(meter(value, inner, color)));
+        if compact {
+            let bar_width = inner.saturating_sub(label.len() + pct(value).len() + 2);
+            let mut spans = vec![Span::raw(format!("{label} "))];
+            spans.extend(meter(value, bar_width, color));
+            spans.push(Span::styled(format!(" {}", pct(value)), bold(color)));
+            lines.push(Line::from(spans));
+        } else {
+            lines.push(Line::from(vec![
+                Span::raw(format!(
+                    "{}{}",
+                    label,
+                    " ".repeat(inner.saturating_sub(label.len() + pct(value).len()))
+                )),
+                Span::styled(pct(value), bold(color)),
+            ]));
+            lines.push(Line::from(meter(value, inner, color)));
+        }
         lines.push(Line::styled(reset_line(quota), MUTED));
     }
-    lines.push(Line::default());
+    if !compact {
+        lines.push(Line::default());
+    }
     lines.push(Line::from(vec![
         Span::styled(format!("{} tokens  ", ["5h", "24h", "7d"][window]), MUTED),
         Span::styled(tokens(p.bucket(window).total), bold(accent(index))),
@@ -161,14 +174,15 @@ pub fn panel_block(title: Line<'static>, note: &str) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(EDGE))
+        .border_style(Style::default().fg(EDGE).bg(Color::Reset))
         .style(Style::default().fg(TEXT).bg(BACK))
+        .title_style(Style::default().bg(BACK))
         .title(title)
         .title_bottom(Line::styled(
             if note.is_empty() {
                 String::new()
             } else {
-                format!("─ {note} ")
+                format!(" {note} ")
             },
             MUTED,
         ))
@@ -178,29 +192,50 @@ pub fn content(
     gpu: &Value,
     error: &str,
     width: u16,
+    height_limit: u16,
     window: usize,
     args: &crate::Args,
 ) -> Buffer {
     let (remaining, offline, interval) = (args.remaining, args.offline, args.interval);
     let paired = width >= 68;
-    let card_width = if paired {
+    let left_width = if paired {
         width.saturating_sub(2) / 2
     } else {
         width
     };
-    let cards: Vec<_> = providers
+    let card_width = |index: usize| {
+        if paired && index == 1 {
+            width.saturating_sub(left_width + 2)
+        } else {
+            left_width
+        }
+    };
+    let gpus = gpu["gpus"].as_array();
+    let gpu_height = gpus.map(|g| g.len() as u16 + 4).unwrap_or(4);
+    let mut cards: Vec<_> = providers
         .iter()
         .enumerate()
-        .map(|(i, p)| provider(p, card_width, i, window, remaining))
+        .map(|(i, p)| provider(p, card_width(i), i, window, remaining, false))
         .collect();
+    let natural = cards.iter().map(|c| c.len() as u16 + 2);
+    let provider_height = if paired {
+        natural.max().unwrap_or(5)
+    } else {
+        natural.sum::<u16>() + 1
+    };
+    if 3 + provider_height + gpu_height > height_limit {
+        cards = providers
+            .iter()
+            .enumerate()
+            .map(|(i, p)| provider(p, card_width(i), i, window, remaining, true))
+            .collect();
+    }
     let height = cards.iter().map(|c| c.len() as u16 + 2).max().unwrap_or(5);
     let provider_height = if paired {
         height
     } else {
         cards.iter().map(|c| c.len() as u16 + 2).sum::<u16>() + 1
     };
-    let gpus = gpu["gpus"].as_array();
-    let gpu_height = gpus.map(|g| g.len() as u16 + 4).unwrap_or(4);
     let mut buffer = Buffer::empty(Rect::new(0, 0, width, 2 + provider_height + 1 + gpu_height));
     let mut header = Line::from(vec![
         Span::styled(" USAGE", bold(TEXT)),
@@ -243,33 +278,21 @@ pub fn content(
         }
         let area = Rect::new(
             if paired {
-                i as u16 * (card_width + 2)
+                i as u16 * (left_width + 2)
             } else {
                 0
             },
             y,
-            card_width,
+            card_width(i),
             h,
         );
-        let mut note = if !p.quota_note.is_empty() {
-            p.quota_note.clone()
-        } else if p.primary_quota.is_none() && p.secondary_quota.is_none() {
-            "Quota unavailable".into()
-        } else if p.quota_source == "api" {
-            "Usage API".into()
-        } else {
-            "Session logs".into()
-        };
-        if p.active_procs > 0 {
-            note.push_str(&format!(" · {} active", p.active_procs));
-        }
         panel(
-            Line::styled(format!("─ {} ", p.name), bold(accent(i))),
-            &note,
+            Line::styled(format!("  {} ", p.name), bold(accent(i))),
+            "",
             lines,
             area,
             &mut buffer,
-            if card_width >= 50 { 2 } else { 1 },
+            if card_width(i) >= 50 { 2 } else { 1 },
         );
         if !paired {
             y += h + 1;
@@ -277,9 +300,9 @@ pub fn content(
     }
     y = 2 + provider_height + 1;
     let mut lines = vec![];
-    let mut title = "─ GPUs ".to_string();
+    let mut title = "  GPUs ".to_string();
     if let Some(gpus) = gpus {
-        title = format!("─ GPUs  ·  {} ", gpus.len());
+        title = format!("  GPUs  ·  {} ", gpus.len());
         let wide = width >= 100;
         let owners = width >= 72;
         let mut bar_width =
@@ -290,7 +313,7 @@ pub fn content(
             .unwrap_or("NVIDIA");
         if gpus.iter().all(|g| g["name"] == model) && width >= 48 {
             title = format!(
-                "─ GPUs  ·  {} × {} ",
+                "  GPUs  ·  {} × {} ",
                 gpus.len(),
                 model.trim_start_matches("NVIDIA ")
             );
@@ -447,6 +470,70 @@ pub fn content(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn compact_cards_keep_all_quotas_and_gpus_without_source_footers() {
+        use crate::data::{Provider, Quota};
+        use clap::Parser;
+        use serde_json::json;
+        let args = crate::Args::parse_from(["usage"]);
+        let mut providers = vec![Provider::new("claude"), Provider::new("codex")];
+        for p in &mut providers {
+            p.quota_source = "api".into();
+            p.quota_note = "Cached · retry later".into();
+            p.primary_quota = Some(Quota {
+                label: "5h Window".into(),
+                used_percent: Some(42.0),
+                resets_at: Some(1796235300.0),
+                window_minutes: 300,
+            });
+            p.secondary_quota = Some(Quota {
+                label: "7d Weekly".into(),
+                used_percent: Some(25.0),
+                resets_at: Some(1796235300.0),
+                window_minutes: 10080,
+            });
+        }
+        let gpu = json!({"gpus":(0..8).map(|i|json!({"index":i,"name":"NVIDIA Test","memory.used":1024,"memory.total":2048,"utilization.gpu":42,"temperature.gpu":60,"users":{}})).collect::<Vec<_>>()});
+        let normal = super::content(&providers, &gpu, "", 119, u16::MAX, 0, &args);
+        let compact = super::content(&providers, &gpu, "", 119, 23, 0, &args);
+        assert!(compact.area.height < normal.area.height);
+        assert_eq!(
+            compact[(118, 2)].symbol(),
+            "╮",
+            "odd-width provider cards must align with the GPU card"
+        );
+        assert!(
+            compact.area.height <= 30,
+            "reserve space for the molecular panel and controls"
+        );
+        let text = compact
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>();
+        for expected in [
+            "Claude Code",
+            "Codex CLI",
+            "GPUs",
+            "58.0%",
+            "75.0%",
+            "12/03 (Thu) 03:15 KST",
+        ] {
+            assert!(text.contains(expected), "{expected}");
+        }
+        assert_eq!(text.matches("1.0/2.0").count(), 8);
+        for removed in ["Cached", "Usage API", "Session logs"] {
+            assert!(!text.contains(removed));
+        }
+        let mut card = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 30, 5));
+        use ratatui::widgets::Widget;
+        super::panel_block(ratatui::text::Line::raw(" Title "), "").render(card.area, &mut card);
+        for ((x, y), symbol) in [((0, 0), "╭"), ((29, 0), "╮"), ((0, 4), "╰"), ((29, 4), "╯")]
+        {
+            assert_eq!(card[(x, y)].symbol(), symbol);
+            assert_eq!(card[(x, y)].bg, ratatui::style::Color::Reset);
+        }
+    }
+    #[test]
     fn responsive_layout_keeps_quotas_and_gpu_values() {
         use crate::data::{Provider, Quota};
         use clap::Parser;
@@ -467,7 +554,8 @@ mod tests {
         ] {
             let args = crate::Args::parse_from(arguments);
             for width in [40, 55, 80, 120] {
-                let buffer = super::content(&[provider.clone()], &gpu, "", width, 0, &args);
+                let buffer =
+                    super::content(&[provider.clone()], &gpu, "", width, u16::MAX, 0, &args);
                 let text = buffer
                     .content
                     .iter()

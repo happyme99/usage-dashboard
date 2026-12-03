@@ -111,16 +111,16 @@ function draw(seconds) {
     const n=proteinRotation(point.normal);
     const diffuse=Math.max(0,-.45*n[0]+.65*n[1]+.61*n[2]);
     const reflection=Math.max(0,-.25*n[0]+.36*n[1]+.9*n[2])**18;
-    const light=n[2]<0?.30+.10*(1+n[2]):clamp(.65+.20*diffuse+.08*depth+.06*reflection);
+    const light=n[2]<0?.48+.10*(1+n[2]):clamp(.78+.14*diffuse+.06*depth+.04*reflection);
     const shade=Math.min(7,Math.floor(light*8));
     const gold=Math.round(point.patch*state.contact*5);
-    point.size=.58+depth*.48;
+    point.size=.78+depth*.48;
     buckets[shade*6+gold].push(point);
   }
   for(let shade=0;shade<8;shade++)for(let gold=0;gold<6;gold++) {
     const bucket=buckets[shade*6+gold];if(!bucket.length)continue;
     const t=gold/5;
-    const rgb=[mix(88,250,t),mix(207,201,t),mix(178,116,t)];
+    const rgb=[mix(103,250,t),mix(221,201,t),mix(193,116,t)];
     const opacity=shade/7;
     context.fillStyle=`rgba(${rgb.map(Math.round).join(",")},${opacity})`;
     context.beginPath();

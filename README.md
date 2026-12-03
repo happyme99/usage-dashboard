@@ -37,7 +37,6 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 | `m` | Toggle used / remaining quota |
 | `t` | Switch token window between 5h, 24h, and 7d |
 | `d` | Show the VS Code sidebar |
-| Mouse wheel, arrows | Scroll the terminal dashboard |
 | `q` | Quit the terminal dashboard |
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
@@ -53,11 +52,11 @@ In VS Code workspace settings, enable:
 }
 ```
 
-After changing these settings, open a **new terminal tab** and run `usage`; an existing terminal can retain its old renderer even after restarting the command. The footer must show **Live HD** for pixel rendering. If it still shows **Dots**, save your work and run **Developer: Reload Window** from the Command Palette, then open a new terminal. Image rendering requires WebGL; unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal keeps quota and GPU rows first; scroll with the wheel or arrow keys to see the complete banner in a shorter window. Rendering stops while the scene is outside the viewport. `usage --web` uses the live Canvas banner. The VS Code sidebar opened with `d` omits the animation.
+After changing these settings, open a **new terminal tab** and run `usage`; an existing terminal can retain its old renderer even after restarting the command. The footer must show **Live HD** for pixel rendering. If it still shows **Dots**, save your work and run **Developer: Reload Window** from the Command Palette, then open a new terminal. Image rendering requires WebGL; unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal dashboard fits one screen: quota cards become more compact when needed, and the complete molecular scene shrinks to the remaining space without cropping or scrolling. Very small terminals show a resize/sidebar hint. The VS Code sidebar opened with `d` supports scrolling and omits the animation. `usage --web` uses the live Canvas banner.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 
-Usage APIs share a private cache across monitors and refresh at most once every 60 seconds per account. HTTP 429 responses trigger a shared 5–30 minute backoff (or longer when requested by the server). Manual refresh respects this cooldown. During temporary failures, the last successful quota stays visible with a **Cached** label and a KST retry time, including after restarting the monitor. If no successful quota has been saved yet, the error is shown until the API recovers. Authentication failures require signing in through the CLI again.
+Usage APIs share a private cache across monitors and refresh at most once every 60 seconds per account. HTTP 429 responses trigger a shared 5–30 minute backoff (or longer when requested by the server). Manual refresh respects this cooldown. During temporary failures, the last successful quota stays visible, including after restarting the monitor. Provider cards omit cache/source footers; diagnostic notes remain available in `usage --json`. If no successful quota has been saved yet, it remains unavailable until the API recovers. Authentication failures require signing in through the CLI again.
 
 ```sh
 usage --vscode         # Show monitor beside the work terminal

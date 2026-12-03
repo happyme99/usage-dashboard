@@ -16,7 +16,7 @@ const H: f64 = 258.0;
 const ANCHOR: Point = [81.0, 5.0, 7.0];
 const BACK: Color = ui::BACK;
 const GOLD: Color = Color::Rgb(250, 201, 116);
-const TEAL: [f64; 3] = [88.0, 207.0, 178.0];
+const TEAL: [f64; 3] = [103.0, 221.0, 193.0];
 struct Scene {
     protein: Vec<(Point, f64, Point)>,
     atoms: Vec<Point>,
@@ -89,14 +89,14 @@ fn project([x, y, z]: Point) -> Point {
 }
 fn lighting(normal: Point, depth: f64) -> f64 {
     if normal[2] < 0.0 {
-        return 0.30 + 0.10 * (1.0 + normal[2]);
+        return 0.48 + 0.10 * (1.0 + normal[2]);
     }
     let diffuse = (-0.45 * normal[0] + 0.65 * normal[1] + 0.61 * normal[2]).max(0.0);
     let reflection = (-0.25 * normal[0] + 0.36 * normal[1] + 0.9 * normal[2])
         .max(0.0)
         .powi(18);
-    (0.65 + 0.20 * diffuse + 0.08 * ((depth + 60.0) / 120.0).clamp(0.0, 1.0) + 0.06 * reflection)
-        .clamp(0.65, 1.0)
+    (0.78 + 0.14 * diffuse + 0.06 * ((depth + 60.0) / 120.0).clamp(0.0, 1.0) + 0.04 * reflection)
+        .clamp(0.78, 1.0)
 }
 fn scene() -> &'static Scene {
     static SCENE: OnceLock<Scene> = OnceLock::new();
@@ -286,9 +286,9 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         });
         image.dot(
             p,
-            0.58 + 0.48 * depth,
+            0.78 + 0.48 * depth,
             color,
-            if normal[2] < 0.0 { 0.7 } else { 1.0 },
+            if normal[2] < 0.0 { 0.85 } else { 1.0 },
         );
     }
     if state.contact > 0.001 {
@@ -302,7 +302,7 @@ pub fn render_pixels(image: &mut crate::raster::Raster, elapsed: f64) {
         }
     }
     for &(a, b) in &scene.bonds {
-        image.line(ligand[a], ligand[b], 0.38, [192, 156, 95], 1.0);
+        image.line(ligand[a], ligand[b], 0.38, [238, 194, 115], 1.0);
     }
     for (i, &p) in ligand.iter().enumerate() {
         let depth = ((p[2] + 40.0) / 100.0).clamp(0.0, 1.0);
@@ -334,7 +334,7 @@ pub fn panel(area: Rect, buffer: &mut Buffer, elapsed: f64) -> Rect {
         _ => "Releasing",
     };
     let block = ui::panel_block(
-        Line::styled("─ Molecular Binding ", ui::bold(ui::GPU)),
+        Line::styled("  Molecular Binding ", ui::bold(ui::GPU)),
         &format!("Live 3D · {status}"),
     );
     let inner = block.inner(area);
@@ -357,7 +357,7 @@ pub fn panel(area: Rect, buffer: &mut Buffer, elapsed: f64) -> Rect {
 }
 
 pub fn render(area: Rect, buffer: &mut Buffer, elapsed: f64) {
-    if area.width < 40 || area.height < 7 {
+    if area.width < 40 || area.height < 4 {
         return;
     }
     let scene = scene();
@@ -474,7 +474,7 @@ mod tests {
     fn molecular_card_uses_the_same_native_heading_and_palette_as_gpus() {
         use clap::Parser;
         let args = crate::Args::parse_from(["usage", "--offline"]);
-        let dashboard = ui::content(&[], &serde_json::Value::Null, "", 122, 0, &args);
+        let dashboard = ui::content(&[], &serde_json::Value::Null, "", 122, u16::MAX, 0, &args);
         let gpu_y = (0..dashboard.area.height)
             .find(|&y| {
                 (0..122)
@@ -518,7 +518,7 @@ mod tests {
         greens.sort_unstable();
         assert!(greens.len() > 2000);
         assert!(
-            greens[greens.len() * 9 / 10] >= 165,
+            greens[greens.len() * 9 / 10] >= 185,
             "teal cores must not disappear into the dark background"
         );
         assert!(image.pixels.as_chunks::<3>().0.contains(&[250, 201, 116]));
@@ -569,8 +569,8 @@ mod tests {
     }
     #[test]
     fn surface_lighting_and_perspective_expose_depth() {
-        assert!(lighting([-0.6, 0.0, 0.8], 30.0) > lighting([0.6, 0.0, 0.8], 30.0) + 0.08);
-        assert!(lighting([0.0, 0.0, 1.0], 30.0) > lighting([0.0, 0.0, -1.0], -30.0) * 2.5);
+        assert!(lighting([-0.6, 0.0, 0.8], 30.0) > lighting([0.6, 0.0, 0.8], 30.0) + 0.05);
+        assert!(lighting([0.0, 0.0, 1.0], 30.0) > lighting([0.0, 0.0, -1.0], -30.0) * 1.8);
         assert!(project([20.0, 0.0, 60.0])[0] > project([20.0, 0.0, -60.0])[0]);
         for (_, _, normal) in &scene().protein {
             assert!((normal.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < 1e-10);
