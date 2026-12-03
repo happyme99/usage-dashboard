@@ -41,6 +41,8 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
+HD animation keeps at most one frame awaiting the terminal's response. A slow SSH connection or image renderer automatically reduces the frame rate instead of accumulating old frames ahead of usage updates and keyboard input. Each frame is sent as one buffered write; resolution and scene detail stay unchanged.
+
 The Molecular Binding scene appears below the GPUs in the same card style, using the same native terminal font, heading weight, muted labels, background, and border palette. In [VS Code 1.110+](https://code.visualstudio.com/updates/v1_110/#kitty-graphics-protocol) (or another supported terminal with Kitty graphics), Rust draws the scene itself as **live 1104 × 258 pixels at up to 30 FPS**; the footer shows **Live HD**. Every frame is calculated from 3D points, with antialiasing, depth occlusion, surface lighting, thin molecule bonds, and contact pulses. The binding cycle takes eight seconds while rotation continues independently, without a video loop resetting. No GIF frames or video decoder are used. See the [live terminal preview](docs/terminal-hd-preview.png) and [renderer details](assets/README.md).
 
 In VS Code workspace settings, enable:

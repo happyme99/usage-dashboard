@@ -263,6 +263,9 @@ fn interactive(
     let mut image_layout = None;
     let mut dirty = true;
     loop {
+        if let Some(graphics) = &mut graphics {
+            graphics.flush_expired_reply(&mut pending_events);
+        }
         for update in workers.rx.try_iter() {
             match update {
                 Update::Ai(value) => providers = value,
@@ -389,7 +392,13 @@ fn interactive(
             )? {
                 continue;
             }
-            event::read()?
+            let input = event::read()?;
+            if let Some(graphics) = &mut graphics {
+                if graphics.consume_reply(&input, &mut pending_events) {
+                    continue;
+                }
+            }
+            input
         };
         match input {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {

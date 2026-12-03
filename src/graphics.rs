@@ -30,7 +30,7 @@ fn render_frame(
 fn alt(event: &Event, ch: char) -> bool {
     matches!(event,Event::Key(key) if key.code==KeyCode::Char(ch) && key.modifiers.contains(KeyModifiers::ALT))
 }
-fn reply(events: &[Event], id: u32) -> Option<bool> {
+fn reply(events: &[Event]) -> Option<(u32, bool)> {
     if !events.first().is_some_and(|event| alt(event, '_'))
         || !events.last().is_some_and(|event| alt(event, '\\'))
     {
@@ -54,7 +54,13 @@ fn reply(events: &[Event], id: u32) -> Option<bool> {
         .collect();
     let body = body?;
     let (identity, status) = body.split_once(';')?;
-    (identity == format!("Gi={id}")).then_some(status == "OK")
+    let id = identity
+        .strip_prefix('G')?
+        .split(',')
+        .find_map(|field| field.strip_prefix("i="))?
+        .parse()
+        .ok()?;
+    Some((id, status == "OK"))
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
@@ -95,6 +101,10 @@ pub struct Graphics {
     image: Raster,
     compressed: Vec<u8>,
     encoded: String,
+    wire: Vec<u8>,
+    waiting: Option<u32>,
+    response: Vec<Event>,
+    response_at: Instant,
 }
 impl Graphics {
     pub fn detect() -> io::Result<(Option<Self>, VecDeque<Event>)> {
@@ -124,7 +134,11 @@ impl Graphics {
             let end = alt(&event, '\\');
             held.push(event);
             if end {
-                if let Some(supported) = reply(&held, id) {
+                if let Some((response_id, supported)) = reply(&held) {
+                    if response_id != id {
+                        held.clear();
+                        continue;
+                    }
                     return Ok((
                         supported.then_some(Self {
                             ids: [id, id + 1],
@@ -133,6 +147,10 @@ impl Graphics {
                             image: Raster::new(),
                             compressed: Vec::new(),
                             encoded: String::new(),
+                            wire: Vec::new(),
+                            waiting: None,
+                            response: Vec::new(),
+                            response_at: Instant::now(),
                         }),
                         pending,
                     ));
@@ -146,18 +164,54 @@ impl Graphics {
         pending.extend(held);
         Ok((None, pending))
     }
+    pub fn flush_expired_reply(&mut self, pending: &mut VecDeque<Event>) {
+        if !self.response.is_empty() && self.response_at.elapsed() > Duration::from_millis(250) {
+            pending.extend(self.response.drain(..));
+        }
+    }
+    pub fn consume_reply(&mut self, event: &Event, pending: &mut VecDeque<Event>) -> bool {
+        self.flush_expired_reply(pending);
+        if self.response.is_empty() {
+            if !alt(event, '_') {
+                return false;
+            }
+            self.response_at = Instant::now();
+        }
+        self.response.push(event.clone());
+        if alt(event, '\\') {
+            if let Some((id, _)) = reply(&self.response) {
+                if self.waiting == Some(id) {
+                    self.waiting = None;
+                }
+                self.response.clear();
+            } else {
+                pending.extend(self.response.drain(..));
+            }
+        } else if self.response.len() > 256 {
+            pending.extend(self.response.drain(..));
+        }
+        true
+    }
     pub fn draw(&mut self, placement: Placement, elapsed: Duration) -> io::Result<()> {
+        // One outstanding frame bounds the SSH/client queue without blocking input on its reply.
+        if self.waiting.is_some() {
+            return Ok(());
+        }
         render_frame(
             &mut self.image,
             elapsed,
             &mut self.compressed,
             &mut self.encoded,
         )?;
-        let mut output = io::stdout().lock();
-        write_frame(&mut output, self.ids[self.next], placement, &self.encoded)?;
+        self.wire.clear();
+        let id = self.ids[self.next];
+        write_frame(&mut self.wire, id, placement, &self.encoded)?;
         let old = self.ids[1 - self.next];
-        write!(output, "\x1b_Ga=d,d=I,i={old},q=2;\x1b\\")?;
+        write!(&mut self.wire, "\x1b_Ga=d,d=I,i={old},q=2;\x1b\\")?;
+        let mut output = io::stdout().lock();
+        output.write_all(&self.wire)?;
         output.flush()?;
+        self.waiting = Some(id);
         self.next = 1 - self.next;
         self.visible = true;
         Ok(())
@@ -202,9 +256,9 @@ fn write_frame(
     for (index, chunk) in payload.as_bytes().chunks(4096).enumerate() {
         let more = u8::from((index + 1) * 4096 < payload.len());
         if index == 0 {
-            write!(output,"\x1b_Ga=T,f=24,o=z,s={WIDTH},v={HEIGHT},i={id},p=1,q=2,C=1,c={},r={},x=0,y={source_y},w={WIDTH},h={source_h},m={more};",area.width,area.height)?;
+            write!(output,"\x1b_Ga=T,f=24,o=z,s={WIDTH},v={HEIGHT},i={id},p=1,q=0,C=1,c={},r={},x=0,y={source_y},w={WIDTH},h={source_h},m={more};",area.width,area.height)?;
         } else {
-            write!(output, "\x1b_Gq=2,m={more};")?;
+            write!(output, "\x1b_Gq=0,m={more};")?;
         }
         output.write_all(chunk)?;
         output.write_all(b"\x1b\\")?;
@@ -248,15 +302,94 @@ mod tests {
         )));
         events
     }
+    fn graphics() -> Graphics {
+        Graphics {
+            ids: [42, 43],
+            next: 0,
+            visible: false,
+            image: Raster::new(),
+            compressed: Vec::new(),
+            encoded: String::new(),
+            wire: Vec::new(),
+            waiting: Some(42),
+            response: Vec::new(),
+            response_at: Instant::now(),
+        }
+    }
     #[test]
-    fn only_the_matching_protocol_response_is_consumed() {
-        assert_eq!(reply(&response("Gi=42;OK"), 42), Some(true));
+    fn image_replies_are_not_keyboard_shortcuts_and_only_release_the_matching_frame() {
+        assert_eq!(reply(&response("Gi=42;OK")), Some((42, true)));
+        assert_eq!(reply(&response("Gi=42,p=1;OK")), Some((42, true)));
         assert_eq!(
-            reply(&response("Gi=42;EINVAL:unsupported"), 42),
-            Some(false)
+            reply(&response("Gi=42;EINVAL:unsupported")),
+            Some((42, false))
         );
-        assert_eq!(reply(&response("Gi=41;OK"), 42), None);
-        assert_eq!(reply(&response("user input"), 42), None);
+        assert_eq!(reply(&response("user input")), None);
+        let mut graphics = graphics();
+        let mut pending = VecDeque::new();
+        graphics
+            .draw(
+                Placement {
+                    area: Rect::new(0, 0, 119, 12),
+                    skip_rows: 0,
+                    total_rows: 12,
+                },
+                Duration::ZERO,
+            )
+            .unwrap();
+        assert!(
+            graphics.encoded.is_empty(),
+            "waiting for the terminal must skip rendering and transmission"
+        );
+        for event in response("Gi=41;OK") {
+            assert!(graphics.consume_reply(&event, &mut pending));
+        }
+        assert_eq!(graphics.waiting, Some(42));
+        let key = Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert!(
+            !graphics.consume_reply(&key, &mut pending),
+            "quit must work while a frame is outstanding"
+        );
+        for event in response("Gi=42,p=1;OK") {
+            assert!(graphics.consume_reply(&event, &mut pending));
+        }
+        assert_eq!(graphics.waiting, None);
+        assert!(pending.is_empty());
+        graphics.waiting = Some(42);
+        for event in response("Gi=42;EINVAL:q m d") {
+            assert!(graphics.consume_reply(&event, &mut pending));
+        }
+        assert_eq!(graphics.waiting, None);
+        assert!(pending.is_empty());
+        let unknown = response("user input");
+        for event in &unknown {
+            assert!(graphics.consume_reply(event, &mut pending));
+        }
+        assert_eq!(pending.into_iter().collect::<Vec<_>>(), unknown);
+    }
+    #[test]
+    fn an_incomplete_reply_cannot_hold_a_later_quit_key() {
+        let mut graphics = graphics();
+        graphics.response.push(response("")[0].clone());
+        graphics.response_at = Instant::now() - Duration::from_secs(1);
+        let mut pending = VecDeque::new();
+        assert!(!graphics.consume_reply(
+            &Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
+            &mut pending
+        ));
+        assert_eq!(pending.len(), 1);
+        assert!(graphics.response.is_empty());
+        pending.clear();
+        assert!(graphics.consume_reply(&response("")[0], &mut pending));
+        let quit = Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert!(graphics.consume_reply(&quit, &mut pending));
+        graphics.response_at = Instant::now() - Duration::from_secs(1);
+        graphics.flush_expired_reply(&mut pending);
+        assert_eq!(
+            pending.back(),
+            Some(&quit),
+            "a partial reply must expire even without another key"
+        );
     }
     #[test]
     fn live_rgb_frames_round_trip_and_chunked_crop_stays_inside_banner() {
@@ -299,7 +432,7 @@ mod tests {
             assert!(part.len() <= 4096);
             assert_eq!(part.len() % 4, 0);
             payload.push_str(part);
-            assert!(header.contains("q=2"));
+            assert!(header.contains("q=0"));
         }
         assert_eq!(payload, encoded);
         output.clear();
