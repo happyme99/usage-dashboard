@@ -503,7 +503,7 @@ mod tests {
         );
         assert!(
             compact.area.height <= 30,
-            "reserve space for the molecular panel and controls"
+            "compact cards must keep the dashboard within 30 rows"
         );
         let text = compact
             .content

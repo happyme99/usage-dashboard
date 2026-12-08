@@ -2,8 +2,6 @@
 
 A Rust dashboard for Claude Code, Codex CLI, and NVIDIA GPUs.
 
-![Usage dashboard preview](docs/dashboard-preview.png)
-
 ## Install
 
 Linux, Git, curl, and a C compiler are required. The installer sets up Rust when missing and builds the binary. Existing Rust installations need version 1.88 or later.
@@ -41,20 +39,7 @@ The extension runs alongside the Rust backend on the SSH host and carries data t
 
 The default quota mode is **Left** (remaining). Press `m` to switch to Used.
 
-HD animation keeps at most one frame awaiting the terminal's response. A slow SSH connection or image renderer automatically reduces the frame rate instead of accumulating old frames ahead of usage updates and keyboard input. Each frame is sent as one buffered write; resolution and scene detail stay unchanged.
-
-The Molecular Binding scene appears below the GPUs in the same card style, using the same native terminal font, heading weight, muted labels, background, and border palette. In [VS Code 1.110+](https://code.visualstudio.com/updates/v1_110/#kitty-graphics-protocol) (or another supported terminal with Kitty graphics), Rust draws the scene itself as **live 1104 × 258 pixels at up to 30 FPS**; the footer shows **Live HD**. Every frame is calculated from 3D points, with antialiasing, depth occlusion, surface lighting, thin molecule bonds, and contact pulses. The binding cycle takes eight seconds while rotation continues independently, without a video loop resetting. No GIF frames or video decoder are used. See the [live terminal preview](docs/terminal-hd-preview.png) and [renderer details](assets/README.md).
-
-In VS Code workspace settings, enable:
-
-```json
-{
-  "terminal.integrated.enableImages": true,
-  "terminal.integrated.gpuAcceleration": "on"
-}
-```
-
-After changing these settings, open a **new terminal tab** and run `usage`; an existing terminal can retain its old renderer even after restarting the command. The footer must show **Live HD** for pixel rendering. If it still shows **Dots**, save your work and run **Developer: Reload Window** from the Command Palette, then open a new terminal. Image rendering requires WebGL; unsupported terminals, including tmux sessions, automatically use the shaded dot renderer. The terminal dashboard fits one screen: quota cards become more compact when needed, and the complete molecular scene shrinks to the remaining space without cropping or scrolling. Very small terminals show a resize/sidebar hint. The VS Code sidebar opened with `d` supports scrolling and omits the animation. `usage --web` uses the live Canvas banner.
+The terminal dashboard displays quota cards and GPU usage, without an animation or bottom status bar. Cards become more compact when needed; very small terminals show a resize/sidebar hint. Keyboard controls remain available. The VS Code sidebar opened with `d` supports scrolling. `usage --web` uses the live Canvas banner.
 
 Reset dates include their weekday in **KST (UTC+9)**, such as `12/06 (Sun) 21:59 KST · 4d 5h`. Local logs and GPUs refresh every 2 seconds by default.
 

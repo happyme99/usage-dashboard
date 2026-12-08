@@ -1,9 +1,6 @@
 mod browser;
 mod data;
-mod discovery;
 mod gpu;
-mod graphics;
-mod raster;
 mod ui;
 mod vscode;
 
@@ -12,14 +9,7 @@ use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
 use data::{Api, Collector, Provider};
-use ratatui::{
-    backend::CrosstermBackend,
-    buffer::Buffer,
-    style::{Color, Style},
-    text::Line,
-    widgets::Paragraph,
-    Terminal,
-};
+use ratatui::{backend::CrosstermBackend, style::Style, widgets::Paragraph, Terminal};
 use serde_json::{json, Value};
 use std::{
     io::{self, IsTerminal},
@@ -248,24 +238,14 @@ fn interactive(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     args: &mut Args,
 ) -> io::Result<bool> {
-    let (mut graphics, mut pending_events) = graphics::Graphics::detect()?;
     let workers = start_workers(args);
     let mut providers = vec![Provider::new("claude"), Provider::new("codex")];
     let mut apis = vec![];
     let mut gpu = Value::Null;
     let mut window = window_index(&args.window);
-    let mut last_draw = Instant::now() - Duration::from_secs(2);
-    let mut last_content = last_draw;
-    let started = Instant::now();
-    let mut body = Buffer::empty(ratatui::layout::Rect::default());
-    let mut artwork = Buffer::empty(ratatui::layout::Rect::default());
-    let mut animated = false;
-    let mut image_layout = None;
+    let mut last_content = Instant::now() - Duration::from_secs(2);
     let mut dirty = true;
     loop {
-        if let Some(graphics) = &mut graphics {
-            graphics.flush_expired_reply(&mut pending_events);
-        }
         for update in workers.rx.try_iter() {
             match update {
                 Update::Ai(value) => providers = value,
@@ -278,125 +258,42 @@ fn interactive(
             let mut display = providers.clone();
             data::apply_apis(&mut display, &apis);
             let size = terminal.size()?;
-            let preferred_art = if graphics.is_some() {
-                graphics::height(size.width.saturating_sub(2)).saturating_add(3)
-            } else {
-                15
-            };
-            body = ui::content(
+            let body = ui::content(
                 &display,
                 &gpu["gpu"],
                 gpu["gpu_error"].as_str().unwrap_or(""),
                 size.width,
-                size.height.saturating_sub(preferred_art.saturating_add(2)),
+                size.height,
                 window,
                 args,
             );
-            last_content = Instant::now();
-            dirty = true;
-        }
-        let draw_interval = if animated && graphics.is_some() {
-            Duration::from_millis(33)
-        } else if animated {
-            Duration::from_millis(80)
-        } else {
-            Duration::from_secs(1)
-        };
-        if dirty || last_draw.elapsed() >= draw_interval {
-            let layout = (terminal.size()?, body.area.height);
-            if image_layout.is_some_and(|previous| previous != layout) {
-                if let Some(graphics) = &mut graphics {
-                    graphics.clear()?;
-                    // Erase stale image tiles before text is repainted or the plot moves.
-                    terminal.clear()?;
-                }
-            }
-            let mut image_placement = None;
             terminal.draw(|frame| {
                 let area = frame.area();
-                let height = area.height.saturating_sub(1);
-                if body.area.height > height {
-                    animated = false;
+                if body.area.height > area.height {
                     frame.render_widget(
-                        Paragraph::new(format!("Enlarge the terminal ({} rows needed) or press d for the sidebar. q Quit",body.area.height.saturating_add(5)))
-                            .wrap(ratatui::widgets::Wrap { trim: true }).style(Style::default().fg(ui::MUTED)),
+                        Paragraph::new(format!(
+                            "Enlarge the terminal ({} rows needed) or press d for the sidebar. q Quit",
+                            body.area.height
+                        ))
+                        .wrap(ratatui::widgets::Wrap { trim: true })
+                        .style(Style::default().fg(ui::MUTED)),
                         area,
                     );
                     return;
                 }
                 for y in 0..body.area.height {
                     for x in 0..area.width.min(body.area.width) {
-                        frame.buffer_mut()[(x,y)] = body[(x,y)].clone();
+                        frame.buffer_mut()[(x, y)] = body[(x, y)].clone();
                     }
                 }
-                let art_top = body.area.height.saturating_add(1);
-                let spare = height.saturating_sub(art_top);
-                let preferred = if graphics.is_some() { graphics::height(area.width.saturating_sub(2)).saturating_add(3) } else { 15 };
-                let art_height = spare.min(preferred);
-                animated = area.width >= 40 && art_height >= 4;
-                if animated {
-                    artwork.resize(ratatui::layout::Rect::new(0,0,area.width,art_height));
-                    artwork.reset();
-                    let elapsed = started.elapsed().as_secs_f64();
-                    if graphics.is_some() {
-                        let scene = discovery::panel(artwork.area,&mut artwork,elapsed);
-                        let scene = graphics::fit(scene);
-                        image_placement = Some(ratatui::layout::Rect::new(scene.x,art_top+scene.y,scene.width,scene.height));
-                    } else {
-                        discovery::render(artwork.area,&mut artwork,elapsed);
-                    }
-                    for y in 0..art_height {
-                        for x in 0..area.width {
-                            frame.buffer_mut()[(x,art_top+y)] = artwork[(x,y)].clone();
-                        }
-                    }
-                }
-                let keys = if area.width < 90 {
-                    "q Quit  r m t  d Sidebar"
-                } else {
-                    "q Quit   r Refresh   m Used/Left   t Tokens   d Sidebar"
-                };
-                let mode = if graphics.is_some() {
-                    "Live HD"
-                } else {
-                    "Dots"
-                };
-                let footer = format!("{keys}  {mode}");
-                frame.render_widget(
-                    Paragraph::new(Line::from(footer)).style(Style::default().fg(Color::Gray)),
-                    ratatui::layout::Rect::new(0, area.height.saturating_sub(1), area.width, 1),
-                );
             })?;
-            if let Some(graphics) = &mut graphics {
-                if let Some(placement) = image_placement {
-                    graphics.draw(placement, started.elapsed())?;
-                } else {
-                    graphics.clear()?;
-                }
-            }
-            image_layout = Some(layout);
+            last_content = Instant::now();
             dirty = false;
-            last_draw = Instant::now();
         }
-        let input = if let Some(event) = pending_events.pop_front() {
-            event
-        } else {
-            if !event::poll(
-                draw_interval
-                    .saturating_sub(last_draw.elapsed())
-                    .min(Duration::from_millis(100)),
-            )? {
-                continue;
-            }
-            let input = event::read()?;
-            if let Some(graphics) = &mut graphics {
-                if graphics.consume_reply(&input, &mut pending_events) {
-                    continue;
-                }
-            }
-            input
-        };
-        match input {
+        if !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        match event::read()? {
             Event::Key(key) if key.kind == KeyEventKind::Press => match key.code {
                 KeyCode::Char('q') => return Ok(false),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -414,9 +311,6 @@ fn interactive(
                 _ => continue,
             },
             Event::Resize(_, _) => {
-                if let Some(graphics) = &mut graphics {
-                    graphics.clear()?;
-                }
                 terminal.autoresize()?;
                 terminal.clear()?;
             }

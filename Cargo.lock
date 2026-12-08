@@ -1214,11 +1214,9 @@ dependencies = [
 name = "usage-dashboard"
 version = "0.4.5"
 dependencies = [
- "base64",
  "chrono",
  "clap",
  "crossterm",
- "flate2",
  "nvml-wrapper",
  "ratatui",
  "serde",
